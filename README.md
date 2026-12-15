@@ -14,17 +14,20 @@
 > **Sovereign, Local-First Agentic AI Linux Operating System for Panasonic Toughbooks & Field Laptops**
 
 [![SourceForge Rising Star](https://img.shields.io/badge/SourceForge-Rising_Star_Award_Winner-gold?style=for-the-badge&logo=sourceforge)](https://sourceforge.net/projects/revenant-os/)
-[![Build Status](https://img.shields.io/badge/build-1.1_Build_18.3_Stable-00f0ff?style=for-the-badge&logo=linux)](https://github.com/Fixitdaz/revenant-os/releases)
+[![Build Status](https://img.shields.io/badge/build-1.1_Build_21.1_Stable-00f0ff?style=for-the-badge&logo=linux)](https://github.com/Fixitdaz/revenant-os/releases)
 [![Download ISO](https://img.shields.io/badge/SourceForge-Download_Full_ISO_(2.85GB)-orange?style=for-the-badge&logo=sourceforge)](https://sourceforge.net/projects/revenant-os/files/latest/download)
 [![Target](https://img.shields.io/badge/Hardware-Panasonic_Toughbook_CF--52-ff007f?style=for-the-badge&logo=panasonic)](https://github.com/Fixitdaz/revenant-os)
 [![Base](https://img.shields.io/badge/Kernel-Linux_6.1_Debian_Bookworm-purple?style=for-the-badge&logo=debian)](https://github.com/Fixitdaz/revenant-os)
-[![Local Engine](https://img.shields.io/badge/Local_LLM-Qwen2.5--Coder--1.5B_via_llama--server-brightgreen?style=for-the-badge)](https://github.com/Fixitdaz/revenant-os)
+[![Local Engine](https://img.shields.io/badge/Local_LLM-Qwen2.5--Coder--3B_via_llama--server-brightgreen?style=for-the-badge)](https://github.com/Fixitdaz/revenant-os)
 [![Voice I/O](https://img.shields.io/badge/Voice-Whisper_STT_+_Piper_TTS-yellow?style=for-the-badge)](https://github.com/Fixitdaz/revenant-os)
 [![Release Channels](https://img.shields.io/badge/Channels-Stable_&_Beta-blue?style=for-the-badge)](https://github.com/Fixitdaz/revenant-os)
 
 > [!IMPORTANT]
-> **Revenant OS 1.1 (Build 18.3) Stable Release**  
-> Revenant OS 1.1 (Build 18.3) is our official, field-tested stable production release. It features full-duplex offline voice interaction (Whisper Speech-to-Text + Piper Text-to-Speech), complete Debian login screen de-branding with custom cybernetic visual assets, an obsidian black top panel dark theme, single-window voice coordination (`Super+M`), a comprehensive [i3 Window Manager Manual](./docs/06-I3-USER-MANUAL.md), and system slimming (~350MB RAM reclaimed by purging legacy cloud proxies and unused services). Experimental builds and new hardware drivers remain isolated on the `beta` branch.
+> **Revenant OS 1.1 (Build 21.1) Stable Release — Master Mechanic & Field Commander Edition**  
+> Revenant OS 1.1 (Build 21.1) is now promoted to the official **Stable (`main`)** release! Existing Build 18.3 ISO installs upgrade directly over-the-air via `sudo revenant-update`:
+> - **Multi-Persona Field Agent (`revenant-agent`)**: Switch between `/general`, `/mechanic`, `/electronics`, and `/sysadmin`, powered by local offline `Qwen2.5-Coder-3B` (`/local`) or on-demand `OmniRoute` free-tier cloud routing (`/cloud`).
+> - **Field Commander UX**: Live bottom telemetry HUD, Fish-style predictive text, standard clipboard shortcuts (`Ctrl+C/V/X/Z`, `Ctrl+Q` exit), `/kamikaze` autonomous execution with destructive-command `YES` guardrails & ANSI prompt sanitization, `/handsfree` workshop voice loop, `/hw` & `/diag` hardware/serial sweep, `/compact` & `/save`/`/load` sessions, `@/path/to/file` tagging, and 8 offline field skill packs (`/skills`).
+> - **Master Mechanic & Diagnostic Suite**: Offline **28,220+ OBD-II/OEM DTC database** (`/dtc`), **UK DVSA MOT History API** (`/mot`), **NHTSA VIN & Recalls** (`/vin`, `/recalls`), private **Bring-Your-Own-Manual** PDF indexer (`/manual`), **Operation CHARM** connector (`/charm`), and offline OTA rollback (`sudo revenant-update --rollback`). See [**07: Master Mechanic & Diagnostic Suite**](./docs/07-MASTER-MECHANIC-SUITE.md).
 
 ---
 
@@ -52,9 +55,10 @@ Instead of relying on mandatory cloud subscriptions, external API keys, or accou
 
 ### 3. 🤖 Autonomous Field Agents Ready Out-of-the-Box
 - **Revenant Custom Agent (`revenant-agent`)**: A native, ultra-lightweight autonomous agent written in Python, engineered specifically for Toughbook dual-core CPUs:
-  - **Tool Execution**: Directly inspects the system, executes bash commands (`[EXEC: ...]`), reads files (`[READ: ...]`), and writes files (`[WRITE: ...]`) with user confirmation safeguards.
-  - **Live Hardware Telemetry**: Automatically displays battery percentage, CPU thermal temperatures, and RAM metrics in the header.
-  - **Voice & Interactive Controls**: `/mic` (speak into Toughbook mic with instant Whisper STT transcription), `/voice` (toggle speech synthesis on/off), `/sys` (hardware diagnostics), and `/clear` (reset conversation memory).
+  - **Specialized Personas & Dual Engines**: `/general`, `/mechanic`, `/electronics`, `/sysadmin` running on local offline `Qwen2.5-Coder-3B` (`/local`) or on-demand `OmniRoute` cloud routing (`/cloud`).
+  - **Tool Execution & Safety Guardrails**: `[EXEC: ...]`, `[READ: ...]`, `[WRITE: ...]`, `[FETCH: ...]`, `[DTC: ...]`, and `[MANUAL: ...]` with `[Y/n]` confirmation, `/kamikaze` autonomous mode, ANSI prompt sanitization, and destructive-command `YES` safety guardrails.
+  - **Live HUD, Voice & Field Tools**: Persistent bottom telemetry bar, `/handsfree` workshop voice loop, `/mic` Whisper STT, `/voice` Piper TTS, `/hw` & `/diag` hardware/serial sweep, `/compact`, `/save`/`/load`, `@/path/to/file`, and `/skills`.
+  - **Master Mechanic Suite**: `/dtc`, `/vin`, `/recalls`, `/mot`, `/manual`, and `/charm` — see [**07: Master Mechanic & Diagnostic Suite**](./docs/07-MASTER-MECHANIC-SUITE.md).
   - **Global Hotkey (`Super + M`)**: Press `Super + M` (or `Ctrl + Alt + M`) anywhere on the desktop to immediately trigger the floating voice assistant.
   - Launch anytime via `revenant-voice`, `revenant-agent`, `revenant-agent --mic`, `ai`, or the desktop shortcuts.
 - **OpenInterpreter**: Pre-configured in `/etc/environment` pointing to `http://127.0.0.1:8080/v1`. Inspects code, executes terminal commands, and edits files autonomously.
@@ -87,7 +91,7 @@ Instead of relying on mandatory cloud subscriptions, external API keys, or accou
   sudo revenant-update
   ```
 - **Dual Release Channels**:
-  - **Stable Channel** (default): Tracks tested milestone releases (Build 17):
+  - **Stable Channel** (default): Tracks verified production releases (`main` — Build 21.1):
     ```bash
     sudo revenant-update --stable
     ```
@@ -96,9 +100,10 @@ Instead of relying on mandatory cloud subscriptions, external API keys, or accou
     sudo revenant-update --beta
     ```
 - Your selected channel is saved in `/etc/revenant/channel` and persists across reboots and updates.
-- Check update status anytime without applying changes:
+- Check update status anytime or roll back offline to the pre-update snapshot:
   ```bash
   sudo revenant-update --check
+  sudo revenant-update --rollback
   ```
 
 ---
@@ -147,6 +152,7 @@ Explore our dedicated documentation in the [`docs/`](./docs) directory:
 - [**04: Toughbook Hardware Optimization**](./docs/04-HARDWARE-OPTIMIZATION.md) - Hotkeys, battery tuning, and display drivers.
 - [**05: Over-The-Air (OTA) Updates**](./docs/05-OTA-UPDATER.md) - Updating installed systems over the air.
 - [**06: i3 Window Manager Beginner's Manual**](./docs/06-I3-USER-MANUAL.md) - Jargon-free guide, visual splitting diagrams, workflows, and complete keybinding cheat sheet.
+- [**07: Master Mechanic & Diagnostic Suite**](./docs/07-MASTER-MECHANIC-SUITE.md) - Offline 28k+ DTC database (`/dtc`), UK DVSA MOT History API (`/mot`), NHTSA VIN/Recalls (`/vin`, `/recalls`), private Haynes/OEM PDF manual indexer (`/manual`), Operation CHARM connector (`/charm`), and offline field skills.
 
 ---
 

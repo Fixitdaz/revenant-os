@@ -46,24 +46,41 @@ ai --mic    # Record voice query via Toughbook microphone and transcribe with lo
 ### 4. Autonomous Field Agents
 
 #### Revenant Custom Agent (`revenant-agent`)
-Revenant OS features a native, ultra-lightweight autonomous agent written in Python (`/usr/local/bin/revenant-agent`). Designed as a high-efficiency replacement for resource-heavy agent frameworks, it operates with minimal token overhead and instant response times directly on Toughbook dual-core CPUs:
+Revenant OS features a native, ultra-lightweight autonomous agent written in Python (`/usr/local/bin/revenant-agent`). Engineered for Toughbook dual-core CPUs, **Build 21.0 / 21.1** expands it into a full multi-persona field workstation:
 
-- **Autonomous Tool Execution Loop**:
-  - `[EXEC: bash_command]` — Proposes bash commands for inspection or execution (e.g., hardware checks, package queries, network status). Prompts the user with `Execute? [Y/n/edit]` before running.
-  - `[READ: filepath]` — Reads and inspects files up to 4,000 characters.
-  - `[WRITE: filepath | content]` — Creates or overwrites configuration files or scripts.
-  - Tool outputs are fed back into the reasoning loop for autonomous follow-up analysis.
+- **Specialized Personas**:
+  - `/general` — General Linux & Toughbook computing assistant
+  - `/mechanic` — Automotive OBD-II DTC, CAN bus, DVSA MOT, NHTSA & workshop manual specialist
+  - `/electronics` — Circuit board diagnostics, multimeter/oscilloscope test points & microcontrollers
+  - `/sysadmin` — Linux system recovery, networking, serial comms & disk forensics
 
-- **Real-Time Hardware Telemetry**:
-  - On launch and during operation, the agent displays a dynamic telemetry header:
-    `Battery: 85% | Temp: 42.0°C | RAM: 1420/3890MB`
+- **Dual-Engine Switching (Local Offline vs. On-Demand Cloud)**:
+  - `/local` — Runs 100% offline via local `llama-server` (`127.0.0.1:8080`) and cleanly shuts down OmniRoute to reclaim RAM.
+  - `/cloud` — Auto-boots the **OmniRoute** multi-provider router (`127.0.0.1:20128`) with out-of-the-box free-tier providers (`/cloud free`, `/cloud models`, `/cloud model <id>`, `/cloud config`).
 
-- **Interactive Commands**:
-  - `/mic` (or `/talk`, `/listen`) — Records 5 seconds of audio via Toughbook microphone and transcribes with local Whisper STT.
-  - `/voice` — Toggles offline neural speech synthesis (Piper TTS) on or off in real time.
-  - `/sys` — Executes instant Toughbook hardware and system diagnostics (`uname`, `uptime`, `free`, `df`, `sensors`).
-  - `/clear` — Flushes conversation history back to the system prompt.
-  - `exit` or `quit` — Exits the agent cleanly.
+- **Live HUD, Predictive Text & Familiar Shortcuts**:
+  - Persistent bottom status bar showing `Engine | Mode | Exec (SAFE[Y/n] / KAMIKAZE) | Voice | Hands-Free | Battery / Temp / RAM`.
+  - Fish-style history autosuggestions (`→` to accept) and slash-command tab completion.
+  - Standard clipboard shortcuts: `Ctrl+C` (Copy), `Ctrl+V` (Paste), `Ctrl+X` (Cut), `Ctrl+Z` (Undo), `Ctrl+Q` (Exit), and `<Esc>` (Cancel streaming/speech).
+
+- **Autonomous Tool Execution & Safety Guardrails**:
+  - `[EXEC: bash_command]` — Executes commands (`Execute? [Y/n/edit]`).
+  - `[READ: filepath]` & `[WRITE: filepath | content]` — Reads and writes files (`[Y/n]` confirmation when Kamikaze is OFF).
+  - `[FETCH: https://url]` — Fetches web docs or datasheets in Cloud mode.
+  - `[DTC: code]` & `[MANUAL: query]` — Offline fault code lookup & private workshop manual search.
+  - `/kamikaze [on|off]` — Toggles autonomous multi-step tool execution without per-step prompts.
+  - **Hard Safety Guardrails**: Strips hidden ANSI/VT100 escape sequences before displaying prompts and requires typing `YES` in capitals before running catastrophic commands (`rm -rf /`, `mkfs`, `dd of=/dev/sd*`) even in Kamikaze mode.
+
+- **Session, Context & Field Commands**:
+  - `/handsfree [on|off]` — Hands-free workshop voice loop (press `Enter` to speak → execute → Piper TTS readout).
+  - `/mic` (or `/talk`, `/listen`), `/voice [on|off]` — Manual 5s Whisper STT capture & Piper TTS toggle.
+  - `/hw` & `/diag` — Full Toughbook hardware, battery, thermal, network & USB/Serial/OBD-II/CAN sweep (`/diag` sends the sweep straight to the agent).
+  - `/compact` — Summarizes older turns to free up the local 4K context window.
+  - `/save [name]`, `/load <name>`, `/sessions` — Save and resume troubleshooting sessions across reboots.
+  - `@/path/to/file` — Tag any local file inline inside a prompt to attach its contents.
+  - `/skills`, `/skill <name>` — List or load offline field skill packs from `/usr/share/revenant/skills/`.
+  - `/remember <fact>`, `/recall <query>` — Save and query persistent OpenViking memory.
+  - See [**07: Master Mechanic & Diagnostic Suite**](./07-MASTER-MECHANIC-SUITE.md) for `/dtc`, `/vin`, `/recalls`, `/mot`, `/manual`, and `/charm`.
 
 - **How to Launch**:
   ```bash

@@ -37,6 +37,11 @@ Revenant OS features isolated release channels to ensure rock-solid stability wh
   ```bash
   sudo revenant-update --force
   ```
+- **Offline Snapshot & Instant Rollback**:
+  Before applying any update, `revenant-update` automatically snapshots `/usr/local/bin/{revenant-agent,ai,revenant-update}` and `/etc/revenant/version.json` into `/var/backups/revenant-ota/latest/`. If an experimental beta update ever misbehaves in the field, restore the previous snapshot **100% offline**:
+  ```bash
+  sudo revenant-update --rollback
+  ```
 
 ### Method 2: Direct One-Line Online Update
 To pull the updater script directly from GitHub and execute it:
@@ -74,8 +79,14 @@ Every time `revenant-update` is executed with an active internet connection, it 
 - Synchronizes Python packages for OpenInterpreter and OpenViking.
 - Configures `openviking.service` automated context memory daemon.
 - **System Slimming & Hardening**: Strips legacy background services, closes unused firewall ports, and reclaims memory (~350MB RAM) for 100% sovereign offline operation.
-- Deploys the native **Revenant Custom Agent** (`/usr/local/bin/revenant-agent`) with real-time Toughbook telemetry, tool calling (`[EXEC]`, `[READ]`, `[WRITE]`), and voice commands (`/mic`, `/talk`, `/listen`).
+- Deploys the native **Revenant Custom Agent** (`/usr/local/bin/revenant-agent`) with real-time Toughbook telemetry HUD, tool calling (`[EXEC]`, `[READ]`, `[WRITE]`, `[FETCH]`, `[DTC]`, `[MANUAL]`), `/kamikaze` mode with destructive-command guardrails, `/handsfree` voice loop, and session management (`/compact`, `/save`, `/load`).
 - Configures environment variables in `/etc/environment` (`OPENAI_API_BASE` and `OPENAI_API_KEY`).
+
+### Tier 2.9: Offline Field Skills, DTC Databases & Workshop Manuals
+- Syncs all 8 offline field skill packs (`automotive-obd2`, `data-recovery-forensics`, `field-networking-rf`, `electronics-repair`, `linux-troubleshooting`, `pentest-commands`, `bash-defensive-patterns`, `planning-with-files`) into `/usr/share/revenant/skills/`.
+- Installs `poppler-utils` (`pdftotext`) for offline PDF manual extraction.
+- Downloads the open-source 28,220+ code SQLite DTC database (`Wal33D/dtc-database`) and `OBDex` CC0 generic JSON into `/usr/share/revenant/automotive/`.
+- Creates `~/Workshop-Manuals/` with quick-start instructions for private Haynes/OEM PDF indexing (`/manual import`).
 
 ### Tier 3: Universal Terminal AI & Desktop Control
 - Updates `/usr/local/bin/ai` for instant command-line prompting and `--mic` voice input queries. Running `ai` without arguments drops straight into the interactive Revenant Custom Agent.

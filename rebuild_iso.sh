@@ -10,7 +10,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORKSPACE_DIR="/var/tmp/toughbook_rebuild_1_1"
 PATCH_ROOT="/var/tmp/patch_root_1_1"
 ISO_SOURCE="$SCRIPT_DIR/revenant_os_toughbook_v15_5.iso"
-ISO_TARGET="$SCRIPT_DIR/revenant_os_1.1_build18.3.iso"
+ISO_TARGET="$SCRIPT_DIR/revenant_os_1.1_build20.4.iso"
 ISO_ALIAS="$SCRIPT_DIR/revenant_os_latest.iso"
 CACHE_DIR="/var/tmp/revenant_cache"
 
@@ -61,6 +61,7 @@ chroot "$PATCH_ROOT" apt-get install -y --no-install-recommends \
   alsa-utils \
   wmctrl \
   xdotool \
+  xclip \
   libnss3 \
   libatk1.0-0 \
   libatk-bridge2.0-0 \
@@ -73,7 +74,8 @@ chroot "$PATCH_ROOT" apt-get install -y --no-install-recommends \
   i3status \
   dmenu \
   feh \
-  ufw
+  ufw \
+  python3-prompt-toolkit
 
 # Install Bitwarden Desktop deb
 if [ -f "$CACHE_DIR/Bitwarden-amd64.deb" ]; then
@@ -111,8 +113,11 @@ chmod +x "$PATCH_ROOT/opt/llama.cpp/llama-server" 2>/dev/null || true
 
 # Ensure model GGUF is present in squashfs (safety net in case source ISO chain breaks)
 mkdir -p "$PATCH_ROOT/opt/models"
-if [ -f "$CACHE_DIR/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf" ] && [ ! -f "$PATCH_ROOT/opt/models/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf" ]; then
-  echo "[*] Copying Qwen2.5-Coder-1.5B model into squashfs root..."
+if [ -f "$CACHE_DIR/qwen2.5-coder-3b-instruct-q4_k_m.gguf" ] && [ ! -f "$PATCH_ROOT/opt/models/qwen2.5-coder-3b-instruct-q4_k_m.gguf" ]; then
+  echo "[*] Copying Qwen2.5-Coder-3B model into squashfs root..."
+  cp "$CACHE_DIR/qwen2.5-coder-3b-instruct-q4_k_m.gguf" "$PATCH_ROOT/opt/models/"
+elif [ -f "$CACHE_DIR/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf" ] && [ ! -f "$PATCH_ROOT/opt/models/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf" ]; then
+  echo "[*] Copying Qwen2.5-Coder-1.5B fallback model into squashfs root..."
   cp "$CACHE_DIR/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf" "$PATCH_ROOT/opt/models/"
 fi
 
@@ -130,7 +135,7 @@ StartLimitBurst=0
 [Service]
 Type=simple
 Environment=LD_LIBRARY_PATH=/opt/llama.cpp
-ExecStart=/opt/llama.cpp/llama-server --model /opt/models/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf --alias qwen2.5-coder-1.5b-instruct --host 127.0.0.1 --port 8080 --ctx-size 4096 --threads 2 -np 1 --no-cache-prompt -sps 0 --n-gpu-layers 0
+ExecStart=/bin/bash -c 'MODEL=/opt/models/qwen2.5-coder-3b-instruct-q4_k_m.gguf; [ -f "$MODEL" ] || MODEL=/opt/models/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf; exec /opt/llama.cpp/llama-server --model "$MODEL" --alias qwen2.5-coder-3b-instruct --alias qwen2.5-coder-1.5b-instruct --alias default --host 127.0.0.1 --port 8080 --ctx-size 4096 --threads 2 -np 1 -sps 0 --repeat-penalty 1.20 --repeat-last-n 128 --presence-penalty 0.1 --n-gpu-layers 0'
 Restart=always
 RestartSec=5
 User=root
@@ -171,9 +176,8 @@ CFG_EOF
 
 echo "[*] Purging legacy services and background agents..."
 rm -f "$PATCH_ROOT/etc/systemd/system/omniroute.service"
-rm -f "$PATCH_ROOT/usr/local/bin/omniroute" "$PATCH_ROOT/usr/bin/omniroute"
 rm -f "$PATCH_ROOT/usr/local/bin/hermes" "$PATCH_ROOT/usr/bin/hermes"
-rm -rf "$PATCH_ROOT/usr/lib/node_modules/hermes-agent" "$PATCH_ROOT/usr/lib/node_modules/omniroute"
+rm -rf "$PATCH_ROOT/usr/lib/node_modules/hermes-agent"
 for target_dir in "$PATCH_ROOT/root/.hermes" "$PATCH_ROOT/etc/skel/.hermes" "$PATCH_ROOT/home/user/.hermes" "$PATCH_ROOT/home/revenant/.hermes"; do
   rm -rf "$target_dir"
 done
@@ -285,33 +289,131 @@ mkdir -p "$PATCH_ROOT/opt/whisper/models"
 cat << 'AGENT_EOF' > "$PATCH_ROOT/usr/local/bin/revenant-agent"
 #!/usr/bin/env python3
 # ==============================================================================
-# Revenant OS - Native Autonomous Agent Core (CPU-Optimized for Panasonic Toughbook)
+# Revenant OS - Unified Autonomous Field Agent Core (CPU-Optimized for Toughbook)
+# Personas: General, Mechanic (Automotive/CAN), Electronics (Circuits), SysAdmin
+# Memory: OpenViking integration (/remember, /recall, auto-context)
+# Engines: Local (Qwen 2.5 Coder 3B) & OmniRoute/Cloud API (/cloud, /local)
+# Hardware: Toughbook CF-52 Mic Boost, Whisper STT, Piper TTS & Telemetry
 # ==============================================================================
-import sys, os, json, re, urllib.request, subprocess, glob, time, signal, atexit
+import sys, os, json, re, urllib.request, urllib.error, subprocess, glob, time, signal, atexit, shutil, select
+
+try:
+    import termios, tty
+    TERMIOS_AVAILABLE = True
+except ImportError:
+    TERMIOS_AVAILABLE = False
+
 try:
     import readline
 except ImportError:
     readline = None
 
+try:
+    from prompt_toolkit import PromptSession
+    from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
+    from prompt_toolkit.completion import WordCompleter
+    from prompt_toolkit.history import FileHistory
+    from prompt_toolkit.styles import Style
+    from prompt_toolkit.formatted_text import HTML
+    from prompt_toolkit.key_binding import KeyBindings
+    PROMPT_TOOLKIT_AVAILABLE = True
+except ImportError:
+    PROMPT_TOOLKIT_AVAILABLE = False
+
 CYAN = "\033[96m"
 GREEN = "\033[92m"
 YELLOW = "\033[93m"
 RED = "\033[91m"
+MAGENTA = "\033[95m"
 BOLD = "\033[1m"
 DIM = "\033[2m"
 RESET = "\033[0m"
 
-SYSTEM_PROMPT = """You are the Revenant OS Autonomous Agent on a Panasonic Toughbook.
-You are concise, highly practical, and expert in Linux systems.
-You can inspect the system and run actions using these commands:
+PERSONAS = {
+    "general": {
+        "name": "General Field Assistant",
+        "color": CYAN,
+        "prompt": """You are the Revenant OS Autonomous Field Agent on a Panasonic Toughbook.
+You are concise, highly practical, and an expert in Linux systems, bash automation, and computing.
+You can inspect the system and run actions using:
 - [EXEC: bash_command] to execute terminal commands (e.g. [EXEC: df -h], [EXEC: ip a])
 - [READ: filepath] to view file contents
 - [WRITE: filepath | content] to create or update files
-Keep explanations brief. Provide the command needed to solve the user's task."""
+Keep explanations brief and action-oriented."""
+    },
+    "mechanic": {
+        "name": "Motor Mechanic Specialist",
+        "color": YELLOW,
+        "prompt": """You are the Revenant OS Motor Mechanic Field Diagnostic Agent on a Panasonic Toughbook.
+You specialize in automotive diagnostics, OBD-II DTC troubleshooting (P0xxx, P1xxx, Uxxxx, Bxxxx, Cxxxx), CAN bus analysis (candump, cansend, can-utils), diesel/petrol engine mechanical repair, electrical wiring traces, sensor testing (MAF, MAP, O2, TPS, CKP, CMP), starter/alternator/battery load tests, and component replacement sequences.
+You can run diagnostic actions using:
+- [EXEC: bash_command] to run diagnostic commands (e.g. candump can0, dmesg, serial queries)
+- [READ: filepath] to view logs or DTC manuals
+- [WRITE: filepath | content] to record vehicle inspection notes
+Provide step-by-step, highly practical diagnostic procedures."""
+    },
+    "electronics": {
+        "name": "Electronics Specialist",
+        "color": MAGENTA,
+        "prompt": """You are the Revenant OS Electronics Diagnostic Specialist on a Panasonic Toughbook.
+You specialize in circuit troubleshooting, board-level repair, semiconductor testing (MOSFETs, diodes, transistors, voltage regulators), multimeter/oscilloscope test points, schematic analysis, soldering/rework guidance, and microcontroller firmware (Arduino, ESP32, STM32, PIC).
+You can inspect and flash hardware using:
+- [EXEC: bash_command] to run commands (e.g. lsusb, dmesg, minicom, avrdude, esptool)
+- [READ: filepath] to inspect pinouts or datasheets
+- [WRITE: filepath | content] to write firmware or notes
+Provide clear, safe, component-level diagnostic steps and pinout details."""
+    },
+    "sysadmin": {
+        "name": "Linux Systems Administrator",
+        "color": GREEN,
+        "prompt": """You are the Revenant OS Field Linux Systems Administrator on a Panasonic Toughbook.
+You specialize in Linux system recovery, network diagnostics (ip, ss, tcpdump, ping, ethtool), kernel module troubleshooting, serial interface configuration (/dev/ttyUSB*, /dev/ttyS*), disk and partition repair (fsck, parted, smartctl, dd), systemd service management, and rugged field automation.
+You can perform administrative recovery using:
+- [EXEC: bash_command] to execute recovery actions
+- [READ: filepath] to read configs and system logs
+- [WRITE: filepath | content] to patch system configurations
+Provide exact, reliable terminal commands and concise technical explanations."""
+    }
+}
 
+CONFIG_DIR = os.path.expanduser("~/.revenant")
+CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
+CLOUD_CONF_PATH = os.path.join(CONFIG_DIR, "cloud.conf")
+MEMORY_FALLBACK_PATH = os.path.join(CONFIG_DIR, "agent_memory.json")
+HISTORY_PATH = os.path.join(CONFIG_DIR, "agent_history")
 PID_FILE = "/tmp/revenant_agent.pid"
-VOICE_ENABLED = False
+
+def load_config():
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    cfg = {
+        "voice_enabled": False,
+        "default_mode": "general",
+        "default_engine": "local",
+        "kamikaze_mode": False
+    }
+    if os.path.exists(CONFIG_PATH):
+        try:
+            with open(CONFIG_PATH, 'r') as f:
+                cfg.update(json.load(f))
+        except Exception:
+            pass
+    return cfg
+
+def save_config(cfg):
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    try:
+        with open(CONFIG_PATH, 'w') as f:
+            json.dump(cfg, f, indent=2)
+    except Exception:
+        pass
+
+app_cfg = load_config()
+VOICE_ENABLED = app_cfg.get("voice_enabled", False)
+KAMIKAZE_MODE = app_cfg.get("kamikaze_mode", False)
 mic_requested = False
+current_mode = app_cfg.get("default_mode", "general")
+current_engine = app_cfg.get("default_engine", "local")
+current_speech_proc = None
 
 def cleanup_pid():
     try:
@@ -332,6 +434,9 @@ except Exception:
 class VoiceTrigger(Exception):
     pass
 
+class StreamCancelled(Exception):
+    pass
+
 def handle_voice_signal(signum, frame):
     global mic_requested
     mic_requested = True
@@ -343,36 +448,69 @@ try:
 except Exception:
     pass
 
-def set_input_buffer(text):
-    """Prefill the interactive readline prompt so user can review/edit and hit Enter."""
-    if not text or not readline:
-        return
-    def pre_hook():
+def stop_speech():
+    global current_speech_proc
+    if current_speech_proc:
         try:
-            readline.insert_text(text)
-            readline.redisplay()
+            current_speech_proc.terminate()
+            current_speech_proc.kill()
         except Exception:
             pass
-        try:
-            readline.set_pre_input_hook(None)
-        except Exception:
-            pass
+        current_speech_proc = None
     try:
-        readline.set_pre_input_hook(pre_hook)
+        subprocess.run("pkill -9 aplay; pkill -9 piper", shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except Exception:
         pass
 
 def speak_text(text):
+    global current_speech_proc
     if not VOICE_ENABLED:
         return
     clean = re.sub(r'\[.*?\]', '', text)
     clean = re.sub(r'[*`#_"\']', '', clean).strip()
     if clean:
+        stop_speech()
         cmd = f"echo '{clean}' | /opt/piper/piper -m /opt/piper/models/en_US-lessac-medium.onnx --output_raw 2>/dev/null | aplay -r 22050 -f S16_LE -t raw - 2>/dev/null"
-        subprocess.Popen(cmd, shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            current_speech_proc = subprocess.Popen(cmd, shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
+
+class RawTerminalInput:
+    """Non-blocking cbreak terminal input to detect Esc and Ctrl+C during streaming."""
+    def __enter__(self):
+        self.fd = None
+        self.old_settings = None
+        if TERMIOS_AVAILABLE and sys.stdin.isatty():
+            try:
+                self.fd = sys.stdin.fileno()
+                self.old_settings = termios.tcgetattr(self.fd)
+                tty.setcbreak(self.fd)
+            except Exception:
+                pass
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        if self.fd is not None and self.old_settings is not None:
+            try:
+                termios.tcsetattr(self.fd, termios.TCSADRAIN, self.old_settings)
+            except Exception:
+                pass
+
+    def check_cancel(self):
+        if not TERMIOS_AVAILABLE or not sys.stdin.isatty():
+            return False
+        try:
+            r, _, _ = select.select([sys.stdin], [], [], 0)
+            if r:
+                data = os.read(sys.stdin.fileno(), 1024)
+                if b'\x1b' in data or b'\x03' in data:
+                    return True
+        except Exception:
+            pass
+        return False
 
 def configure_microphone():
-    """Unmute and boost Panasonic Toughbook CF-52 microphone capture channels."""
     controls = [
         "amixer -q set Capture 95% unmute",
         "amixer -q set 'Capture',0 95% unmute",
@@ -389,7 +527,6 @@ def configure_microphone():
         subprocess.run(cmd, shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 def record_voice(duration=5, output_wav="/tmp/revenant_voice.wav"):
-    """Record audio from Toughbook microphone using arecord (16kHz 16-bit mono for Whisper)."""
     configure_microphone()
     try:
         if os.path.exists(output_wav):
@@ -398,33 +535,21 @@ def record_voice(duration=5, output_wav="/tmp/revenant_voice.wav"):
             except Exception:
                 pass
         print(f"\n{YELLOW}🎙️  [Listening... Speak into microphone ({duration}s)...]{RESET}")
-
-        # Primary attempt: default ALSA / Pulse / Pipewire
         cmd = f"arecord -q -d {duration} -r 16000 -c 1 -f S16_LE '{output_wav}'"
         res = subprocess.run(cmd, shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-        # Fallback 1: plughw:0,0
         if res.returncode != 0 or not os.path.exists(output_wav) or os.path.getsize(output_wav) < 1000:
             cmd = f"arecord -q -D plughw:0,0 -d {duration} -r 16000 -c 1 -f S16_LE '{output_wav}'"
             res = subprocess.run(cmd, shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-        # Fallback 2: stereo capture with downmix
-        if res.returncode != 0 or not os.path.exists(output_wav) or os.path.getsize(output_wav) < 1000:
-            cmd = f"arecord -q -d {duration} -r 16000 -c 2 -f S16_LE /tmp/revenant_stereo.wav && (ffmpeg -y -i /tmp/revenant_stereo.wav -ac 1 '{output_wav}' 2>/dev/null || cp /tmp/revenant_stereo.wav '{output_wav}')"
-            subprocess.run(cmd, shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
         return os.path.exists(output_wav) and os.path.getsize(output_wav) > 1000
     except Exception as e:
         print(f"{RED}[!] Audio record error: {e}{RESET}")
         return False
 
 def transcribe_voice(wav_path="/tmp/revenant_voice.wav"):
-    """Transcribe audio locally using whisper.cpp (ggml-tiny.en)."""
     if not os.path.exists(wav_path):
         return ""
     whisper_bin = "/opt/whisper/whisper-cli"
     model_path = "/opt/whisper/models/ggml-tiny.en.bin"
-
     print(f"{CYAN}⚡ [Transcribing voice with local Whisper STT...]{RESET}")
     if os.path.exists(whisper_bin) and os.path.exists(model_path):
         try:
@@ -433,11 +558,9 @@ def transcribe_voice(wav_path="/tmp/revenant_voice.wav"):
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=30
             )
             raw = proc.stdout.strip()
-            clean = re.sub(r'\[.*?\]', '', raw).strip()
-            return clean
-        except Exception as e:
-            print(f"{RED}[!] Whisper error: {e}{RESET}")
-
+            return re.sub(r'\[.*?\]', '', raw).strip()
+        except Exception:
+            pass
     try:
         from pywhispercpp.model import Model
         m = Model('tiny.en', models_dir='/opt/whisper/models')
@@ -445,8 +568,6 @@ def transcribe_voice(wav_path="/tmp/revenant_voice.wav"):
         return " ".join([s.text for s in segs]).strip()
     except Exception:
         pass
-
-    print(f"{YELLOW}[!] Whisper STT not ready. Run 'sudo revenant-update' to install.{RESET}")
     return ""
 
 def handle_mic_input():
@@ -460,7 +581,7 @@ def handle_mic_input():
         else:
             print(f"{YELLOW}[No speech detected or transcription empty]{RESET}\n")
     else:
-        print(f"{RED}[!] Could not capture audio from microphone. Check connections.{RESET}\n")
+        print(f"{RED}[!] Could not capture audio from microphone.{RESET}\n")
     return ""
 
 def get_system_telemetry():
@@ -469,16 +590,14 @@ def get_system_telemetry():
     if bats:
         try:
             with open(bats[0]) as f:
-                cap = f.read().strip()
-            telemetry.append(f"Battery: {cap}%")
+                telemetry.append(f"Battery: {f.read().strip()}%")
         except Exception:
             pass
     temps = glob.glob('/sys/class/thermal/thermal_zone*/temp')
     if temps:
         try:
             with open(temps[0]) as f:
-                t = int(f.read().strip()) / 1000.0
-            telemetry.append(f"Temp: {t:.1f}°C")
+                telemetry.append(f"Temp: {int(f.read().strip())/1000.0:.1f}°C")
         except Exception:
             pass
     try:
@@ -488,12 +607,227 @@ def get_system_telemetry():
         pass
     return " | ".join(telemetry)
 
+def load_cloud_config():
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    conf = {
+        "base_url": os.getenv("OMNIROUTE_URL", "http://localhost:20128/v1"),
+        "api_key": os.getenv("OPENROUTER_API_KEY", "sk-omniroute"),
+        "model": "auto"
+    }
+    if os.path.exists(CLOUD_CONF_PATH):
+        try:
+            with open(CLOUD_CONF_PATH, 'r') as f:
+                conf.update(json.load(f))
+        except Exception:
+            pass
+    return conf
+
+def save_cloud_config(conf):
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    try:
+        with open(CLOUD_CONF_PATH, 'w') as f:
+            json.dump(conf, f, indent=2)
+    except Exception:
+        pass
+
+def is_omniroute_running():
+    try:
+        req = urllib.request.Request("http://127.0.0.1:20128", method="GET")
+        with urllib.request.urlopen(req, timeout=0.8):
+            return True
+    except Exception:
+        try:
+            res = subprocess.run(["pgrep", "-f", "omniroute"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            return res.returncode == 0
+        except Exception:
+            return False
+
+def start_omniroute(wait_for_ready=True):
+    if is_omniroute_running():
+        return True
+    omni_bin = shutil.which("omniroute") or "/usr/local/bin/omniroute" or "/opt/node/bin/omniroute" or "/usr/bin/omniroute"
+    if not (os.path.exists(omni_bin) or shutil.which("omniroute")):
+        print(f"\n{RED}[!] OmniRoute is not installed.{RESET}")
+        print(f"{YELLOW}To install, run: sudo npm install -g omniroute{RESET}\n")
+        return False
+
+    print(f"\n{CYAN}[*] Starting OmniRoute server on port 20128 (on-demand)...{RESET}")
+    try:
+        subprocess.Popen(
+            [omni_bin],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True
+        )
+    except Exception as e:
+        print(f"{RED}[!] Failed to spawn OmniRoute process: {e}{RESET}")
+        return False
+
+    if wait_for_ready:
+        print(f"{DIM}Waiting for OmniRoute Web UI to initialize...{RESET} ", end="", flush=True)
+        for _ in range(12):
+            time.sleep(0.5)
+            try:
+                req = urllib.request.Request("http://127.0.0.1:20128", method="GET")
+                with urllib.request.urlopen(req, timeout=0.5):
+                    print(f"{GREEN}Ready!{RESET}")
+                    return True
+            except Exception:
+                print(f"{CYAN}.{RESET}", end="", flush=True)
+        print(f"\n{YELLOW}[!] Started OmniRoute in background. If Web UI is still loading, wait a moment.{RESET}")
+    return True
+
+def stop_omniroute(announce=True):
+    try:
+        res = subprocess.run(["pgrep", "-f", "omniroute"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if res.returncode != 0:
+            return True
+        if announce:
+            print(f"\n{YELLOW}[*] Shutting down OmniRoute server cleanly...{RESET}")
+        subprocess.run(["pkill", "-TERM", "-f", "omniroute"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        time.sleep(0.5)
+        subprocess.run(["pkill", "-9", "-f", "omniroute"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if announce:
+            print(f"{GREEN}[✓] OmniRoute stopped. Node.js RAM reclaimed for local model.{RESET}\n")
+        return True
+    except Exception as e:
+        if announce:
+            print(f"{RED}[!] Error stopping OmniRoute: {e}{RESET}")
+        return False
+
+
+def query_openviking(query, timeout=2.0):
+    if not query or len(query.strip()) < 4:
+        return ""
+    ov_bin = shutil.which("ov") or "/usr/local/bin/ov"
+    if os.path.exists(ov_bin):
+        try:
+            proc = subprocess.run(
+                [ov_bin, "find", query],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                clean = proc.stdout.strip()
+                return clean[:600] + ("..." if len(clean) > 600 else "")
+        except Exception:
+            pass
+    if os.path.exists(MEMORY_FALLBACK_PATH):
+        try:
+            with open(MEMORY_FALLBACK_PATH, 'r') as f:
+                memories = json.load(f)
+            words = set(re.findall(r'\w+', query.lower()))
+            matches = [m for m in memories if words & set(re.findall(r'\w+', m.lower()))]
+            if matches:
+                return "\n".join(matches[-2:])
+        except Exception:
+            pass
+    return ""
+
+def remember_fact(fact):
+    fact = fact.strip()
+    if not fact:
+        return False
+    ov_bin = shutil.which("ov") or "/usr/local/bin/ov"
+    if os.path.exists(ov_bin):
+        try:
+            subprocess.run([ov_bin, "add", fact], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2.5)
+        except Exception:
+            pass
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    memories = []
+    if os.path.exists(MEMORY_FALLBACK_PATH):
+        try:
+            with open(MEMORY_FALLBACK_PATH, 'r') as f:
+                memories = json.load(f)
+        except Exception:
+            memories = []
+    if fact not in memories:
+        memories.append(fact)
+        if len(memories) > 200:
+            memories = memories[-200:]
+        try:
+            with open(MEMORY_FALLBACK_PATH, 'w') as f:
+                json.dump(memories, f, indent=2)
+            return True
+        except Exception:
+            pass
+    return True
+
+def set_system_clipboard(text):
+    if not text:
+        return
+    try:
+        if shutil.which("xclip"):
+            subprocess.run(["xclip", "-selection", "clipboard"], input=text.encode("utf-8"), check=False, stderr=subprocess.DEVNULL)
+        elif shutil.which("xsel"):
+            subprocess.run(["xsel", "--clipboard", "--input"], input=text.encode("utf-8"), check=False, stderr=subprocess.DEVNULL)
+    except Exception:
+        pass
+
+def get_system_clipboard():
+    try:
+        if shutil.which("xclip"):
+            res = subprocess.run(["xclip", "-selection", "clipboard", "-o"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=1)
+            return res.stdout
+        elif shutil.which("xsel"):
+            res = subprocess.run(["xsel", "--clipboard", "--output"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=1)
+            return res.stdout
+    except Exception:
+        pass
+    return ""
+
+def create_keybindings():
+    if not PROMPT_TOOLKIT_AVAILABLE:
+        return None
+    try:
+        kb = KeyBindings()
+
+        @kb.add('c-q')
+        def _exit(event):
+            event.app.exit(result='exit')
+
+        @kb.add('c-c')
+        def _copy(event):
+            buf = event.current_buffer
+            data = buf.copy_selection()
+            selected_text = data.text if data else ""
+            if selected_text:
+                set_system_clipboard(selected_text)
+            else:
+                if buf.text:
+                    set_system_clipboard(buf.text)
+
+        @kb.add('c-v')
+        def _paste(event):
+            clip = get_system_clipboard()
+            if clip:
+                event.current_buffer.insert_text(clip)
+            else:
+                try:
+                    event.current_buffer.paste_clipboard_data(event.app.clipboard.get_data())
+                except Exception:
+                    pass
+
+        @kb.add('c-x')
+        def _cut(event):
+            data = event.current_buffer.cut_selection()
+            if data and data.text:
+                set_system_clipboard(data.text)
+
+        @kb.add('c-z')
+        def _undo(event):
+            event.current_buffer.undo()
+
+        return kb
+    except Exception:
+        return None
+
 def execute_tool(action_type, payload):
+    global KAMIKAZE_MODE
     if action_type == "EXEC":
         cmd = payload.strip()
-        print(f"\n{YELLOW}{BOLD}▶ Proposed Action:{RESET} {CYAN}{cmd}{RESET}")
-        choice = input(f"{YELLOW}Execute? [Y/n/edit]: {RESET}").strip().lower()
-        if choice in ('', 'y', 'yes'):
+        if KAMIKAZE_MODE:
+            print(f"\n{RED}{BOLD}⚡ Auto-Executing (Kamikaze):{RESET} {CYAN}{cmd}{RESET}")
             try:
                 proc = subprocess.run(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
                 output = proc.stdout.strip()
@@ -504,14 +838,28 @@ def execute_tool(action_type, payload):
                 return "Command timed out after 60 seconds."
             except Exception as e:
                 return f"Error executing command: {e}"
-        elif choice == 'edit':
-            new_cmd = input(f"{YELLOW}Edit command: {RESET}").strip()
-            if new_cmd:
-                return execute_tool("EXEC", new_cmd)
-            return "Command cancelled."
         else:
-            print(f"{RED}Command cancelled by user.{RESET}")
-            return "Command rejected by user."
+            print(f"\n{YELLOW}{BOLD}▶ Proposed Action:{RESET} {CYAN}{cmd}{RESET}")
+            choice = input(f"{YELLOW}Execute? [Y/n/edit]: {RESET}").strip().lower()
+            if choice in ('', 'y', 'yes'):
+                try:
+                    proc = subprocess.run(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+                    output = proc.stdout.strip()
+                    print(f"{DIM}{output}{RESET}\n")
+                    return f"Exit code {proc.returncode}\nOutput:\n{output}"
+                except subprocess.TimeoutExpired:
+                    print(f"{RED}[Command timed out after 60s]{RESET}")
+                    return "Command timed out after 60 seconds."
+                except Exception as e:
+                    return f"Error executing command: {e}"
+            elif choice == 'edit':
+                new_cmd = input(f"{YELLOW}Edit command: {RESET}").strip()
+                if new_cmd:
+                    return execute_tool("EXEC", new_cmd)
+                return "Command cancelled."
+            else:
+                print(f"{RED}Command cancelled by user.{RESET}")
+                return "Command rejected by user."
 
     elif action_type == "READ":
         path = payload.strip()
@@ -540,61 +888,248 @@ def execute_tool(action_type, payload):
 
     return "Unknown tool action."
 
-def call_local_model(messages, max_tokens=384):
-    payload = json.dumps({
-        "model": "qwen2.5-coder-1.5b-instruct",
-        "messages": messages,
-        "temperature": 0.5,
-        "max_tokens": max_tokens,
-        "stream": True
-    }).encode('utf-8')
+def get_cloud_candidates(base_url, primary_model):
+    candidates = [primary_model] if primary_model else ["auto"]
+    try:
+        req = urllib.request.Request(f"{base_url}/models")
+        with urllib.request.urlopen(req, timeout=2) as resp:
+            data = json.loads(resp.read().decode('utf-8'))
+            for m in data.get("data", []):
+                mid = m.get("id") if isinstance(m, dict) else str(m)
+                if mid and mid not in candidates:
+                    candidates.append(mid)
+    except Exception:
+        pass
 
-    req = urllib.request.Request(
-        "http://127.0.0.1:8080/v1/chat/completions",
-        data=payload,
-        headers={"Content-Type": "application/json"}
-    )
+    default_fallbacks = [
+        "auto",
+        "pollinations/gpt-4o",
+        "pollinations/claude-3-5-sonnet",
+        "opencode/qwen-2.5-coder-32b",
+        "duckduckgo-web/claude-3-haiku",
+        "duckduckgo-web/gpt-4o-mini",
+        "cloudflare-playground/deepseek-v3"
+    ]
+    for m in default_fallbacks:
+        if m not in candidates:
+            candidates.append(m)
 
-    collected = []
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        for line in resp:
-            line = line.decode('utf-8').strip()
-            if not line:
-                continue
-            if line.startswith("data: "):
-                data_str = line[6:]
-                if data_str == "[DONE]":
-                    break
+    return candidates[:4]
+
+def call_model(messages, max_tokens=384):
+    global current_engine
+    with RawTerminalInput() as term_input:
+        if current_engine == "cloud":
+            conf = load_cloud_config()
+            base_url = conf.get("base_url", "http://localhost:20128/v1").rstrip('/')
+            url = base_url + "/chat/completions"
+            api_key = conf.get("api_key", "sk-omniroute")
+            primary_model = conf.get("model", "auto")
+
+            candidates = get_cloud_candidates(base_url, primary_model)
+
+            for idx, candidate in enumerate(candidates):
+                if idx > 0:
+                    prev_name = candidates[idx - 1]
+                    print(f"\n{YELLOW}[*] Model '{prev_name}' busy or unresponsive. Cycling to next free candidate: {BOLD}{candidate}{RESET}...")
+
+                payload = json.dumps({
+                    "model": candidate,
+                    "messages": messages,
+                    "temperature": 0.5,
+                    "max_tokens": max_tokens,
+                    "stream": True
+                }).encode('utf-8')
+
+                req = urllib.request.Request(
+                    url,
+                    data=payload,
+                    headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
+                )
+
                 try:
-                    chunk = json.loads(data_str)
-                    delta = chunk.get("choices", [{}])[0].get("delta", {}).get("content", "")
-                    if delta:
-                        sys.stdout.write(delta)
-                        sys.stdout.flush()
-                        collected.append(delta)
-                except json.JSONDecodeError:
-                    pass
-    print()
-    return "".join(collected)
+                    collected = []
+                    is_sse = False
+                    raw_lines = []
+                    with urllib.request.urlopen(req, timeout=15) as resp:
+                        for line_bytes in resp:
+                            if term_input.check_cancel():
+                                stop_speech()
+                                raise StreamCancelled()
+                            line_str = line_bytes.decode('utf-8', errors='replace').strip()
+                            if not line_str or line_str.startswith(":") or line_str.startswith("event:"):
+                                continue
+                            if line_str.startswith("data: "):
+                                is_sse = True
+                                data_str = line_str[6:].strip()
+                                if data_str == "[DONE]":
+                                    break
+                                try:
+                                    chunk = json.loads(data_str)
+                                    if "error" in chunk:
+                                        err_msg = chunk.get("error", {}).get("message", str(chunk.get("error")))
+                                        collected.append(f"[Error: {err_msg}]")
+                                        continue
+                                    choices = chunk.get("choices", [])
+                                    if choices:
+                                        delta = choices[0].get("delta", {}).get("content", "") or choices[0].get("message", {}).get("content", "") or choices[0].get("text", "")
+                                        if delta:
+                                            sys.stdout.write(delta)
+                                            sys.stdout.flush()
+                                            collected.append(delta)
+                                except json.JSONDecodeError:
+                                    pass
+                            else:
+                                raw_lines.append(line_str)
 
-def run_agent_loop(initial_prompt=None, initial_mic=False):
-    global VOICE_ENABLED, mic_requested
+                    if not is_sse and raw_lines:
+                        full_text = "\n".join(raw_lines)
+                        try:
+                            data = json.loads(full_text)
+                            if "error" in data:
+                                err_msg = data.get("error", {}).get("message", str(data.get("error")))
+                                collected.append(f"[Error: {err_msg}]")
+                            else:
+                                choices = data.get("choices", [])
+                                if choices:
+                                    msg = choices[0].get("message", {}).get("content", "") or choices[0].get("text", "")
+                                    if msg:
+                                        print(msg)
+                                        collected.append(msg)
+                        except json.JSONDecodeError:
+                            print(full_text)
+                            collected.append(full_text)
+
+                    if is_sse and collected:
+                        print()
+
+                    result_text = "".join(collected).strip()
+                    if result_text and not result_text.startswith("[Error:"):
+                        return result_text
+
+                except StreamCancelled:
+                    raise
+                except Exception:
+                    pass
+
+            # Exhausted all cloud candidates without falling back to local
+            print(f"\n{RED}[!] All free cloud models are currently busy or unresponsive.{RESET}")
+            print(f"{YELLOW}[*] Try asking again in a moment, or type /cloud models to check available endpoints.{RESET}\n")
+            return ""
+
+        # Local Engine Mode (llama-server) - ONLY invoked when current_engine == 'local'
+        payload = json.dumps({
+            "model": "default",
+            "messages": messages,
+            "temperature": 0.5,
+            "max_tokens": max_tokens,
+            "stream": True
+        }).encode('utf-8')
+
+        req = urllib.request.Request(
+            "http://127.0.0.1:8080/v1/chat/completions",
+            data=payload,
+            headers={"Content-Type": "application/json"}
+        )
+
+        collected = []
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                for line in resp:
+                    if term_input.check_cancel():
+                        stop_speech()
+                        raise StreamCancelled()
+                    line = line.decode('utf-8', errors='replace').strip()
+                    if not line or not line.startswith("data: "):
+                        continue
+                    data_str = line[6:].strip()
+                    if data_str == "[DONE]":
+                        break
+                    try:
+                        chunk = json.loads(data_str)
+                        delta = chunk.get("choices", [{}])[0].get("delta", {}).get("content", "")
+                        if delta:
+                            sys.stdout.write(delta)
+                            sys.stdout.flush()
+                            collected.append(delta)
+                    except json.JSONDecodeError:
+                        pass
+            print()
+            return "".join(collected).strip()
+        except StreamCancelled:
+            raise
+        except Exception as e:
+            print(f"\n{RED}[!] Local neural engine error: {e}{RESET}")
+            return ""
+
+def print_banner():
+    p = PERSONAS.get(current_mode, PERSONAS["general"])
+    col = p["color"]
     os.system('clear')
-    print(f"{CYAN}{BOLD}=========================================================={RESET}")
-    print(f"{CYAN}{BOLD}        REVENANT OS - AUTONOMOUS FIELD AGENT CORE         {RESET}")
-    print(f"{CYAN}{BOLD}=========================================================={RESET}")
+    print(f"{col}{BOLD}=========================================================={RESET}")
+    print(f"{col}{BOLD}    REVENANT OS - AUTONOMOUS FIELD AGENT ({p['name'].upper()})   {RESET}")
+    print(f"{col}{BOLD}=========================================================={RESET}")
     telem = get_system_telemetry()
     if telem:
         print(f"{DIM}{telem}{RESET}")
-    print(f"{DIM}Commands: /mic (voice input) | /voice (toggle speech) | /sys | /clear | exit{RESET}")
+    eng_str = f"{GREEN}Local 3B (Offline){RESET}" if current_engine == "local" else f"{CYAN}OmniRoute / Cloud{RESET}"
+    voice_str = f"{GREEN}Voice: ON 🔊{RESET}" if VOICE_ENABLED else f"{YELLOW}Voice: OFF 🔇{RESET}"
+    predict_str = f"{GREEN}Fish Autosuggest Active{RESET}" if PROMPT_TOOLKIT_AVAILABLE else f"{DIM}Readline Mode{RESET}"
+    kami_str = f"{RED}{BOLD}⚡ KAMIKAZE ACTIVE{RESET}" if KAMIKAZE_MODE else f"{DIM}Interactive [Y/n]{RESET}"
+    print(f"{DIM}Engine: [{eng_str}{DIM}] | Memory: [{GREEN}OpenViking Active{RESET}{DIM}] | [{voice_str}{DIM}] | Exec: [{kami_str}{DIM}] | Mode: [{col}{p['name']}{RESET}{DIM}]{RESET}")
+    print(f"{DIM}Predictive: [{predict_str}{DIM}] (Press → to accept suggestions | Press <Esc> to cancel thinking){RESET}")
+    if current_engine == "cloud":
+        omni_stat = f"{GREEN}ONLINE 🌐 (Free Tiers Ready){RESET}" if is_omniroute_running() else f"{YELLOW}STANDBY{RESET}"
+        print(f"{CYAN}OmniRoute Web UI: http://localhost:20128 [{omni_stat}{CYAN}] (Configure free APIs in browser){RESET}")
+    else:
+        print(f"{CYAN}OmniRoute: Standby (Auto-boots on /cloud with out-of-the-box free tiers){RESET}")
+    print(f"{DIM}Shortcuts: Ctrl+C (Copy) | Ctrl+V (Paste) | Ctrl+Z (Undo) | Ctrl+Q (Exit){RESET}")
+    print(f"{DIM}Commands: /sysadmin | /kamikaze | /voice on/off | /cloud | /local | /help | exit{RESET}")
     print(f"{CYAN}Hotkeys:  Press <Super>+M anytime to speak directly into this window.{RESET}\n")
 
+def run_agent_loop(initial_prompt=None, initial_mic=False):
+    global VOICE_ENABLED, KAMIKAZE_MODE, mic_requested, current_mode, current_engine, app_cfg
+
+    # Ensure OmniRoute is stopped cleanly on exit to preserve Toughbook RAM
+    atexit.register(lambda: stop_omniroute(announce=False))
+
+    if current_engine == "cloud":
+        conf = load_cloud_config()
+        if "localhost:20128" in conf.get("base_url", "") or "127.0.0.1:20128" in conf.get("base_url", ""):
+            start_omniroute()
+
+    print_banner()
+
     history = [
-        {"role": "system", "content": SYSTEM_PROMPT}
+        {"role": "system", "content": PERSONAS[current_mode]["prompt"]}
     ]
 
-    pending_user_input = initial_prompt
+    slash_commands = [
+        '/mechanic', '/electronics', '/sysadmin', '/general',
+        '/kamikaze', '/kamikaze on', '/kamikaze off', '/yolo', '/auto',
+        '/cloud', '/cloud start', '/cloud stop', '/cloud free', '/cloud models', '/cloud model', '/cloud config', '/local',
+        '/remember', '/recall',
+        '/voice', '/voice on', '/voice off', '/mute', '/unmute',
+        '/mic', '/talk', '/listen', '/clear', '/sysinfo', '/hw', '/help', 'exit', 'quit'
+    ]
 
+    session = None
+    if PROMPT_TOOLKIT_AVAILABLE:
+        try:
+            session = PromptSession(
+                history=FileHistory(HISTORY_PATH),
+                auto_suggest=AutoSuggestFromHistory(),
+                completer=WordCompleter(slash_commands, ignore_case=True, sentence=True),
+                key_bindings=create_keybindings(),
+                style=Style.from_dict({
+                    'auto-suggest': '#777777 italic',
+                    'prompt': '#00ff88 bold',
+                })
+            )
+        except Exception:
+            session = None
+
+    pending_user_input = initial_prompt
     if initial_mic:
         handle_mic_input()
 
@@ -603,85 +1138,347 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             mic_requested = False
             handle_mic_input()
 
+        p = PERSONAS.get(current_mode, PERSONAS["general"])
+        col = p["color"]
+
         if pending_user_input:
             user_input = pending_user_input
             pending_user_input = None
         else:
             try:
-                user_input = input(f"{GREEN}{BOLD}revenant ❯ {RESET}").strip()
+                if session is not None:
+                    prompt_html = HTML(f"<b><ansigreen>{current_mode}</ansigreen></b> ❯ ")
+                    if current_mode == "mechanic":
+                        prompt_html = HTML(f"<b><ansiyellow>{current_mode}</ansiyellow></b> ❯ ")
+                    elif current_mode == "electronics":
+                        prompt_html = HTML(f"<b><ansimagenta>{current_mode}</ansimagenta></b> ❯ ")
+                    elif current_mode == "general":
+                        prompt_html = HTML(f"<b><ansicyan>{current_mode}</ansicyan></b> ❯ ")
+                    user_input = session.prompt(prompt_html).strip()
+                else:
+                    user_input = input(f"{col}{BOLD}{current_mode} ❯ {RESET}").strip()
             except (VoiceTrigger, InterruptedError):
                 mic_requested = False
                 handle_mic_input()
                 continue
-            except (KeyboardInterrupt, EOFError):
+            except KeyboardInterrupt:
                 if mic_requested:
                     mic_requested = False
                     handle_mic_input()
                     continue
+                print(f"\n{DIM}(Ctrl+C: Copy | Press Ctrl+Q or type exit to quit){RESET}")
+                continue
+            except EOFError:
                 print(f"\n{YELLOW}Exiting Revenant Agent. Goodbye!{RESET}")
                 break
 
         if not user_input:
             continue
 
-        if user_input.lower() in ('exit', 'quit', ':q'):
-            print(f"{YELLOW}Exiting Revenant Agent. Goodbye!{RESET}")
+        cmd_lower = user_input.lower()
+        if cmd_lower in ('exit', 'quit', ':q'):
+            stop_omniroute(announce=False)
+            print(f"\n{YELLOW}Exiting Revenant Agent. Goodbye!{RESET}")
             break
-        elif user_input.lower() in ('/mic', '/talk', '/listen'):
+
+        # Persona / Mode switching (supports with or without slash)
+        if cmd_lower in ('/mechanic', 'mechanic', '/mech', 'mech'):
+            current_mode = "mechanic"
+            history[0] = {"role": "system", "content": PERSONAS["mechanic"]["prompt"]}
+            print(f"\n{YELLOW}[✓] Switched to Motor Mechanic Field Specialist mode.{RESET}")
+            print(f"{DIM}Automotive diagnostics, DTC OBD-II, CAN bus & engine repair loaded.{RESET}\n")
+            continue
+        elif cmd_lower in ('/electronics', 'electronics', '/elec', 'elec'):
+            current_mode = "electronics"
+            history[0] = {"role": "system", "content": PERSONAS["electronics"]["prompt"]}
+            print(f"\n{MAGENTA}[✓] Switched to Electronics Specialist mode.{RESET}")
+            print(f"{DIM}Circuit board diagnostics, multimeter test points & microcontrollers loaded.{RESET}\n")
+            continue
+        elif cmd_lower in ('/sysadmin', 'sysadmin', '/sys', 'sys'):
+            current_mode = "sysadmin"
+            history[0] = {"role": "system", "content": PERSONAS["sysadmin"]["prompt"]}
+            print(f"\n{GREEN}[✓] Switched to Field Linux Systems Administrator mode.{RESET}")
+            print(f"{DIM}System recovery, network analysis, disk repair & serial comms loaded.{RESET}\n")
+            continue
+        elif cmd_lower in ('/general', 'general', '/coder', 'coder', '/ai', 'ai'):
+            current_mode = "general"
+            history[0] = {"role": "system", "content": PERSONAS["general"]["prompt"]}
+            print(f"\n{CYAN}[✓] Switched to General Field Assistant mode.{RESET}\n")
+            continue
+        elif cmd_lower.startswith('/mode '):
+            target = cmd_lower.split('/mode ', 1)[1].strip()
+            if target in PERSONAS:
+                current_mode = target
+                history[0] = {"role": "system", "content": PERSONAS[target]["prompt"]}
+                print(f"\n{PERSONAS[target]['color']}[✓] Switched to {PERSONAS[target]['name']} mode.{RESET}\n")
+            else:
+                print(f"{RED}[!] Unknown mode: {target}. Available: general, mechanic, electronics, sysadmin{RESET}\n")
+            continue
+
+        # Kamikaze / Autonomous execution mode (supports with or without slash)
+        elif cmd_lower in ('/kamikaze on', 'kamikaze on', '/auto on', 'auto on', '/yolo on', 'yolo on'):
+            KAMIKAZE_MODE = True
+            app_cfg['kamikaze_mode'] = True
+            save_config(app_cfg)
+            print(f"\n{RED}{BOLD}[⚡] Kamikaze Mode ENABLED!{RESET} {YELLOW}Agent will auto-execute all tool steps without confirmation prompts.{RESET}\n")
+            continue
+        elif cmd_lower in ('/kamikaze off', 'kamikaze off', '/auto off', 'auto off', '/yolo off', 'yolo off'):
+            KAMIKAZE_MODE = False
+            app_cfg['kamikaze_mode'] = False
+            save_config(app_cfg)
+            print(f"\n{GREEN}[✓] Kamikaze Mode DISABLED.{RESET} {DIM}Interactive per-step confirmation [Y/n] restored.{RESET}\n")
+            continue
+        elif cmd_lower in ('/kamikaze', 'kamikaze', '/yolo', 'yolo', '/auto', 'auto'):
+            KAMIKAZE_MODE = not KAMIKAZE_MODE
+            app_cfg['kamikaze_mode'] = KAMIKAZE_MODE
+            save_config(app_cfg)
+            state = f"{RED}{BOLD}ENABLED ⚡ (Autonomous){RESET}" if KAMIKAZE_MODE else f"{GREEN}DISABLED [Y/n] (Interactive){RESET}"
+            print(f"\n{CYAN}[*] Kamikaze Mode is now {state}.{RESET}\n")
+            continue
+
+        # Engine switching: OmniRoute / Cloud vs Local
+        elif cmd_lower in ('/cloud', '/omniroute', '/cloud on', '/cloud start', '/omniroute start'):
+            current_engine = "cloud"
+            conf = load_cloud_config()
+            print(f"\n{CYAN}[✓] Switched to OmniRoute / Cloud Engine.{RESET}")
+            if "localhost:20128" in conf.get("base_url", "") or "127.0.0.1:20128" in conf.get("base_url", ""):
+                start_omniroute()
+            print(f"{DIM}Endpoint: {conf['base_url']} | Model: {conf['model']}{RESET}")
+            print(f"{CYAN}OmniRoute Web UI: http://localhost:20128 (Configure free APIs in browser){RESET}")
+            print(f"{DIM}(Type /local to return to offline CPU, /cloud stop to shut down server, or /cloud config){RESET}\n")
+            continue
+        elif cmd_lower in ('/cloud stop', '/cloud off', '/omniroute stop'):
+            stop_omniroute()
+            current_engine = "local"
+            print(f"\n{GREEN}[✓] OmniRoute server stopped. Switched to Offline Local Neural Engine (Qwen 2.5 Coder 3B).{RESET}\n")
+            continue
+        elif cmd_lower in ('/cloud free', '/cloud setup-free', '/omniroute free'):
+            print(f"\n{CYAN}{BOLD}[*] Initializing Out-of-the-Box Free Providers for OmniRoute...{RESET}")
+            setup_script = "/usr/local/bin/omniroute-setup-free"
+            if os.path.exists(setup_script):
+                subprocess.run(["bash", setup_script])
+            if not is_omniroute_running():
+                start_omniroute(wait_for_ready=True)
+            conf = load_cloud_config()
+            conf['model'] = 'auto'
+            save_cloud_config(conf)
+            current_engine = "cloud"
+            print(f"{GREEN}[✓] Free-tier auto-routing active! Engine switched to Cloud (model: auto).{RESET}")
+            print(f"{CYAN}OmniRoute Web UI: http://localhost:20128 | Type /cloud models to view models{RESET}\n")
+            continue
+        elif cmd_lower in ('/cloud models', '/omniroute models', '/models'):
+            if not is_omniroute_running():
+                print(f"\n{YELLOW}[!] OmniRoute is not running. Starting it now...{RESET}")
+                start_omniroute(wait_for_ready=True)
+            conf = load_cloud_config()
+            base_url = conf.get("base_url", "http://localhost:20128/v1").rstrip('/')
+            print(f"\n{CYAN}{BOLD}[*] Querying models from {base_url}/models...{RESET}")
+            try:
+                req = urllib.request.Request(f"{base_url}/models")
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    data = json.loads(resp.read().decode('utf-8'))
+                    models_list = data.get("data", [])
+                    if models_list:
+                        print(f"{GREEN}[✓] Available Models in OmniRoute:{RESET}")
+                        for m in models_list:
+                            m_id = m.get("id", str(m))
+                            active_mark = f" {GREEN}(active){RESET}" if m_id == conf.get("model") else ""
+                            print(f"  - {BOLD}{m_id}{RESET}{active_mark}")
+                        print(f"\n{DIM}To select a model: /cloud model <name> (e.g. /cloud model auto){RESET}\n")
+                    else:
+                        print(f"{YELLOW}[!] No models reported by OmniRoute yet. Run /cloud free to load free providers.{RESET}\n")
+            except Exception as e:
+                print(f"{RED}[!] Failed to query OmniRoute models: {e}{RESET}\n")
+            continue
+        elif cmd_lower.startswith('/cloud model ') or cmd_lower.startswith('/cloud set-model '):
+            parts = user_input.split(None, 2)
+            if len(parts) >= 3:
+                target_model = parts[2].strip()
+                conf = load_cloud_config()
+                conf['model'] = target_model
+                save_cloud_config(conf)
+                print(f"\n{GREEN}[✓] OmniRoute cloud model set to: {BOLD}{target_model}{RESET}\n")
+            else:
+                print(f"\n{YELLOW}Usage: /cloud model <model_name> (e.g. /cloud model auto){RESET}\n")
+            continue
+        elif cmd_lower.startswith('/cloud config') or cmd_lower.startswith('/cloud setup'):
+            conf = load_cloud_config()
+            print(f"\n{CYAN}{BOLD}--- OmniRoute / Cloud Settings ---{RESET}")
+            new_url = input(f"Base URL [{conf['base_url']}]: ").strip()
+            if new_url:
+                conf['base_url'] = new_url
+            new_key = input(f"API Key (or Enter for default): ").strip()
+            if new_key:
+                conf['api_key'] = new_key
+            new_model = input(f"Model [{conf['model']}]: ").strip()
+            if new_model:
+                conf['model'] = new_model
+            save_cloud_config(conf)
+            print(f"{GREEN}[✓] OmniRoute / Cloud configuration updated and saved.{RESET}\n")
+            continue
+        elif cmd_lower == '/local':
+            current_engine = "local"
+            stop_omniroute()
+            print(f"\n{GREEN}[✓] Switched to Offline Local Neural Engine (Qwen 2.5 Coder 3B). OmniRoute stopped.{RESET}\n")
+            continue
+
+        # Memory commands
+        elif cmd_lower.startswith('/remember '):
+            fact = user_input[10:].strip()
+            if remember_fact(fact):
+                print(f"{GREEN}[✓] Saved to OpenViking memory:{RESET} \"{fact}\"\n")
+            else:
+                print(f"{RED}[!] Could not save memory.{RESET}\n")
+            continue
+        elif cmd_lower.startswith('/recall '):
+            term = user_input[8:].strip()
+            recalled = query_openviking(term)
+            if recalled:
+                print(f"\n{GREEN}{BOLD}Recalled Memory for '{term}':{RESET}\n{recalled}\n")
+            else:
+                print(f"\n{YELLOW}[No memories found matching '{term}']{RESET}\n")
+            continue
+
+        # Voice talkback toggling
+        elif cmd_lower in ('/voice on', '/unmute'):
+            VOICE_ENABLED = True
+            app_cfg['voice_enabled'] = True
+            save_config(app_cfg)
+            print(f"\n{GREEN}[✓] Voice talkback is now ENABLED 🔊 (Saved to preferences).{RESET}\n")
+            speak_text("Voice talkback enabled.")
+            continue
+        elif cmd_lower in ('/voice off', '/mute'):
+            VOICE_ENABLED = False
+            stop_speech()
+            app_cfg['voice_enabled'] = False
+            save_config(app_cfg)
+            print(f"\n{YELLOW}[✓] Voice talkback is now MUTED 🔇 (Saved to preferences).{RESET}\n")
+            continue
+        elif cmd_lower == '/voice':
+            VOICE_ENABLED = not VOICE_ENABLED
+            app_cfg['voice_enabled'] = VOICE_ENABLED
+            save_config(app_cfg)
+            if not VOICE_ENABLED:
+                stop_speech()
+            state = f"{GREEN}ENABLED 🔊{RESET}" if VOICE_ENABLED else f"{YELLOW}MUTED 🔇{RESET}"
+            print(f"\n{CYAN}[*] Voice talkback is now {state}. (Saved to preferences){RESET}\n")
+            if VOICE_ENABLED:
+                speak_text("Voice talkback enabled.")
+            continue
+
+        # Utility commands
+        elif cmd_lower in ('/mic', '/talk', '/listen'):
             handle_mic_input()
             continue
-        elif user_input == '/clear':
-            history = [{"role": "system", "content": SYSTEM_PROMPT}]
-            print(f"{GREEN}[✓] Conversation memory cleared.{RESET}\n")
+        elif cmd_lower == '/clear':
+            history = [{"role": "system", "content": PERSONAS[current_mode]["prompt"]}]
+            print(f"{GREEN}[✓] Conversation context reset.{RESET}\n")
             continue
-        elif user_input == '/voice':
-            VOICE_ENABLED = not VOICE_ENABLED
-            state = "ENABLED" if VOICE_ENABLED else "DISABLED"
-            print(f"{CYAN}[*] Voice speech synthesis is now {state}.{RESET}\n")
-            continue
-        elif user_input == '/sys':
+        elif cmd_lower in ('/sysinfo', '/hw'):
             print(f"\n{CYAN}{BOLD}Toughbook Hardware Diagnostics:{RESET}")
             subprocess.run("uname -a; uptime; free -h; df -h /; sensors 2>/dev/null || true", shell=True)
             print()
             continue
+        elif cmd_lower in ('/help', '/?'):
+            print(f"\n{CYAN}{BOLD}Revenant Field Agent Commands:{RESET}")
+            print(f"  {BOLD}/mechanic{RESET}        Switch to Automotive OBD-II DTC & CAN Bus mode")
+            print(f"  {BOLD}/electronics{RESET}     Switch to Circuit Board, Multimeter & Microcontroller mode")
+            print(f"  {BOLD}/sysadmin{RESET}        Switch to Linux Recovery, Network & Serial Comms mode")
+            print(f"  {BOLD}/general{RESET}         Switch to General Computing & Scripting mode")
+            print(f"  {BOLD}/kamikaze [on/off]{RESET} Toggle autonomous auto-execution (no [Y/n] per step)")
+            print(f"  {BOLD}/voice [on/off]{RESET}   Toggle or set Piper voice talkback (persisted)")
+            print(f"  {BOLD}/cloud [start/stop]{RESET} Toggle or manage OmniRoute / Cloud API (RAM-managed)")
+            print(f"  {BOLD}/cloud free{RESET}         Connect verified free-tier providers (OpenCode, Pollinations, etc.)")
+            print(f"  {BOLD}/cloud models{RESET}       List all available models registered in OmniRoute")
+            print(f"  {BOLD}/cloud model <id>{RESET}   Switch active OmniRoute model (e.g. auto, opencode/qwen...)")
+            print(f"  {BOLD}/local{RESET}           Switch to Offline Local 3B Model (shuts down OmniRoute)")
+            print(f"  {BOLD}/remember <text>{RESET}  Save knowledge/facts into OpenViking memory")
+            print(f"  {BOLD}/recall <query>{RESET}   Search OpenViking memory database")
+            print(f"  {BOLD}/mic{RESET}             Record 5s query from Toughbook microphone")
+            print(f"  {BOLD}/clear{RESET}           Clear conversation context")
+            print(f"  {BOLD}Ctrl+Q{RESET}           Exit agent (Ctrl+C=Copy, Ctrl+V=Paste, Ctrl+Z=Undo)")
+            print(f"  {BOLD}<Esc> / Ctrl+C{RESET}   Instantly cancel thinking or speech")
+            print(f"  {BOLD}exit{RESET}             Exit agent\n")
+            continue
 
-        history.append({"role": "user", "content": user_input})
+        # Query OpenViking for relevant memory context
+        mem_context = query_openviking(user_input)
+        if mem_context:
+            augmented = f"{user_input}\n\n[OpenViking Relevant Memory Context:\n{mem_context}]"
+        else:
+            augmented = user_input
 
-        if len(history) > 10:
-            history = [history[0]] + history[-8:]
+        history.append({"role": "user", "content": augmented})
+        if len(history) > 12:
+            history = [history[0]] + history[-10:]
 
-        print(f"\n{CYAN}[Revenant Agent Thinking...]{RESET}")
+        eng_label = "Local 3B" if current_engine == "local" else "OmniRoute/Cloud"
+        print(f"\n{CYAN}[Revenant Agent Thinking ({eng_label})... (Press <Esc> to cancel)]{RESET}")
         try:
-            response = call_local_model(history)
+            response = call_model(history)
+            if not response or not response.strip():
+                if current_engine == "local":
+                    print(f"\n{RED}[!] No response from local neural engine.{RESET}")
+                    print(f"{YELLOW}[*] Check local llama-server: sudo systemctl status llama-server{RESET}\n")
+                continue
             history.append({"role": "assistant", "content": response})
             speak_text(response)
 
-            tool_matches = re.findall(r'\[(EXEC|READ|WRITE):\s*(.*?)\]', response, re.DOTALL)
-            for action_type, payload in tool_matches:
-                result = execute_tool(action_type, payload)
-                history.append({"role": "user", "content": f"Tool execution result:\n{result}"})
-                print(f"\n{CYAN}[Revenant Agent Analyzing Result...]{RESET}")
-                followup = call_local_model(history, max_tokens=256)
+            # Autonomous multi-step tool chaining loop (up to 10 rounds)
+            current_resp = response
+            for round_num in range(10):
+                tool_matches = re.findall(r'\[(EXEC|READ|WRITE):\s*(.*?)\]', current_resp, re.DOTALL)
+                if not tool_matches:
+                    break
+                for action_type, payload in tool_matches:
+                    result = execute_tool(action_type, payload)
+                    history.append({"role": "user", "content": f"Tool execution result:\n{result}"})
+
+                print(f"\n{CYAN}[Revenant Agent Analyzing Result... (Step {round_num + 1})]{RESET}")
+                followup = call_model(history, max_tokens=384)
+                if not followup or not followup.strip():
+                    break
                 history.append({"role": "assistant", "content": followup})
-                speak_text(followup)
+                current_resp = followup
+                # If this is the concluding response with no more tool calls, speak final report!
+                if not re.search(r'\[(EXEC|READ|WRITE):\s*(.*?)\]', followup):
+                    speak_text(followup)
 
             print()
 
+        except (StreamCancelled, KeyboardInterrupt):
+            stop_speech()
+            print(f"\n{YELLOW}[!] Request cancelled by user (<Esc> / Ctrl+C).{RESET}\n")
+            continue
         except urllib.error.URLError as e:
-            print(f"\n{RED}[!] Cannot connect to local inference server: {e}{RESET}")
-            print(f"{YELLOW}Ensure llama-server is active: sudo systemctl restart llama-server{RESET}\n")
+            print(f"\n{RED}[!] Cannot connect to inference engine: {e}{RESET}")
+            print(f"{YELLOW}Ensure llama-server or OmniRoute is active: sudo systemctl restart llama-server{RESET}\n")
         except Exception as e:
             print(f"\n{RED}[!] Agent Error: {e}{RESET}\n")
 
 if __name__ == '__main__':
     initial = None
     start_mic = False
-    if len(sys.argv) > 1:
-        if sys.argv[1] in ('--mic', '-m', '--voice'):
+    args = sys.argv[1:]
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg in ('--mic', '-mic', '--voice'):
             VOICE_ENABLED = True
             start_mic = True
+        elif arg in ('--mode', '-m') and i + 1 < len(args):
+            i += 1
+            if args[i] in PERSONAS:
+                current_mode = args[i]
+        elif arg in ('--cloud', '-c'):
+            current_engine = "cloud"
+        elif arg in ('--local', '-l'):
+            current_engine = "local"
         else:
-            initial = " ".join(sys.argv[1:])
+            initial = " ".join(args[i:])
+            break
+        i += 1
+
     run_agent_loop(initial_prompt=initial, initial_mic=start_mic)
 AGENT_EOF
 chmod +x "$PATCH_ROOT/usr/local/bin/revenant-agent"
@@ -698,6 +1495,243 @@ max_tokens: 512
 offline: true
 INTERP_CFG
 done
+
+echo "[*] Installing Node.js v22 (v22.23.2) standalone runtime..."
+NODE_TAR="$CACHE_DIR/node-v22.23.2-linux-x64.tar.xz"
+if [ ! -f "$NODE_TAR" ] && [ -f "$SCRIPT_DIR/node-v22.23.2-linux-x64.tar.xz" ]; then
+  NODE_TAR="$SCRIPT_DIR/node-v22.23.2-linux-x64.tar.xz"
+elif [ ! -f "$NODE_TAR" ]; then
+  mkdir -p "$CACHE_DIR"
+  echo "[*] Downloading Node.js v22.23.2 standalone runtime..."
+  wget -q --show-progress -c "https://nodejs.org/dist/v22.23.2/node-v22.23.2-linux-x64.tar.xz" -O "$CACHE_DIR/node-v22.23.2-linux-x64.tar.xz" || true
+fi
+
+if [ -f "$NODE_TAR" ]; then
+  mkdir -p "$PATCH_ROOT/opt/node"
+  tar -xJf "$NODE_TAR" --strip-components=1 -C "$PATCH_ROOT/opt/node" 2>/dev/null || true
+  ln -sf /opt/node/bin/node "$PATCH_ROOT/usr/local/bin/node"
+  ln -sf /opt/node/bin/npm "$PATCH_ROOT/usr/local/bin/npm"
+  ln -sf /opt/node/bin/npx "$PATCH_ROOT/usr/local/bin/npx"
+
+  echo "[*] Provisioning OmniRoute API gateway for on-demand cloud routing..."
+  chroot "$PATCH_ROOT" /usr/local/bin/npm install -g omniroute 2>/dev/null || true
+  if [ -f "$PATCH_ROOT/opt/node/bin/omniroute" ]; then
+    ln -sf /opt/node/bin/omniroute "$PATCH_ROOT/usr/local/bin/omniroute"
+  fi
+fi
+
+# Deploy standalone on-demand OmniRoute control scripts
+cat << 'OMNI_START_EOF' > "$PATCH_ROOT/usr/local/bin/omniroute-start"
+#!/usr/bin/env bash
+echo -e "\033[96m[*] Starting OmniRoute server on port 20128...\033[0m"
+OMNI_BIN=$(command -v omniroute || echo "/opt/node/bin/omniroute")
+if [ -x "$OMNI_BIN" ] || command -v omniroute >/dev/null 2>&1; then
+  pkill -f omniroute 2>/dev/null || true
+  nohup "$OMNI_BIN" >/var/log/omniroute.log 2>&1 &
+  for i in {1..10}; do
+    if curl -s http://127.0.0.1:20128 >/dev/null 2>&1; then
+      echo -e "\033[92m[✓] OmniRoute is running!\033[0m Web UI: \033[1;96mhttp://localhost:20128\033[0m"
+      exit 0
+    fi
+    sleep 1
+  done
+  echo -e "\033[93m[!] OmniRoute process started in background. Check /var/log/omniroute.log\033[0m"
+else
+  echo -e "\033[91m[!] OmniRoute is not installed. Run: sudo npm install -g omniroute\033[0m"
+  exit 1
+fi
+OMNI_START_EOF
+chmod +x "$PATCH_ROOT/usr/local/bin/omniroute-start"
+
+cat << 'OMNI_STOP_EOF' > "$PATCH_ROOT/usr/local/bin/omniroute-stop"
+#!/usr/bin/env bash
+echo -e "\033[93m[*] Stopping OmniRoute server and reclaiming RAM...\033[0m"
+pkill -TERM -f omniroute 2>/dev/null || true
+sleep 1
+pkill -9 -f omniroute 2>/dev/null || true
+echo -e "\033[92m[✓] OmniRoute stopped cleanly. RAM reclaimed.\033[0m"
+OMNI_STOP_EOF
+chmod +x "$PATCH_ROOT/usr/local/bin/omniroute-stop" 
+
+cat << 'OMNI_FREE_EOF' > "$PATCH_ROOT/usr/local/bin/omniroute-setup-free"
+#!/usr/bin/env bash
+# ==============================================================================
+# Revenant OS - OmniRoute Out-of-the-Box Free Tiers & Smart Routing Setup
+# Automatically registers no-auth and free-tier providers with zero API keys.
+# Providers: OpenCode Free, Pollinations, DuckDuckGo AI, Cloudflare Playground, Puter
+# ==============================================================================
+CYAN="\033[96m"
+GREEN="\033[92m"
+YELLOW="\033[93m"
+BOLD="\033[1m"
+RESET="\033[0m"
+
+echo -e "${CYAN}${BOLD}======================================================${RESET}"
+echo -e "${CYAN}${BOLD}  OmniRoute: Out-of-the-Box Free Tiers Provisioning   ${RESET}"
+echo -e "${CYAN}${BOLD}======================================================${RESET}"
+
+OMNI_BIN=$(command -v omniroute || echo "/opt/node/bin/omniroute")
+if [ ! -x "$OMNI_BIN" ] && ! command -v omniroute >/dev/null 2>&1; then
+  echo -e "${YELLOW}[*] OmniRoute not found. Attempting npm installation...${RESET}"
+  npm install -g omniroute 2>/dev/null || /opt/node/bin/npm install -g omniroute 2>/dev/null || true
+  OMNI_BIN=$(command -v omniroute || echo "/opt/node/bin/omniroute")
+fi
+
+WAS_RUNNING=false
+if curl -s http://127.0.0.1:20128 >/dev/null 2>&1 || pgrep -f omniroute >/dev/null 2>&1; then
+  WAS_RUNNING=true
+else
+  echo -e "${CYAN}[*] Spinning up OmniRoute temporarily to initialize free providers...${RESET}"
+  nohup "$OMNI_BIN" >/var/log/omniroute.log 2>&1 &
+  for i in {1..12}; do
+    if curl -s http://127.0.0.1:20128 >/dev/null 2>&1; then
+      echo -e "${GREEN}[✓] OmniRoute server active on port 20128.${RESET}"
+      break
+    fi
+    sleep 1
+  done
+fi
+
+FREE_PROVIDERS=("opencode" "pollinations" "duckduckgo-web" "cloudflare-playground" "puter")
+
+echo -e "${CYAN}[*] Registering verified free-tier and keyless providers...${RESET}"
+for p in "${FREE_PROVIDERS[@]}"; do
+  echo -e "  -> Connecting provider: ${BOLD}$p${RESET} (API key: 'free')..."
+  "$OMNI_BIN" setup --non-interactive --add-provider --provider "$p" --api-key free 2>/dev/null || true
+  curl -s -X POST http://127.0.0.1:20128/api/providers \
+    -H "Content-Type: application/json" \
+    -d "{\"provider\":\"$p\",\"apiKey\":\"free\",\"name\":\"$p\"}" 2>/dev/null || true
+done
+
+for u_home in /root /etc/skel /home/*; do
+  if [ -d "$u_home" ]; then
+    mkdir -p "$u_home/.revenant"
+    cat << 'CLOUD_CONF_EOF' > "$u_home/.revenant/cloud.conf"
+{
+  "base_url": "http://localhost:20128/v1",
+  "api_key": "sk-omniroute",
+  "model": "auto"
+}
+CLOUD_CONF_EOF
+    if [ -d /root/.omniroute ] && [ "$u_home" != "/root" ]; then
+      mkdir -p "$u_home/.omniroute"
+      cp -rn /root/.omniroute/* "$u_home/.omniroute/" 2>/dev/null || true
+    fi
+    u_owner=$(stat -c '%u:%g' "$u_home" 2>/dev/null || echo "1000:1000")
+    chown -R "$u_owner" "$u_home/.revenant" "$u_home/.omniroute" 2>/dev/null || true
+  fi
+done
+
+echo -e "${GREEN}[✓] All free providers registered. Default routing model set to 'auto' (Smart Fallback).${RESET}"
+
+if [ "$WAS_RUNNING" = false ]; then
+  echo -e "${CYAN}[*] Reclaiming RAM: shutting down temporary OmniRoute server...${RESET}"
+  /usr/local/bin/omniroute-stop >/dev/null 2>&1 || pkill -f omniroute 2>/dev/null || true
+  echo -e "${GREEN}[✓] RAM reclaimed. OmniRoute will auto-boot on /cloud with all free providers ready!${RESET}"
+fi
+OMNI_FREE_EOF
+chmod +x "$PATCH_ROOT/usr/local/bin/omniroute-setup-free"
+
+# Execute inside chroot to pre-seed database on ISO
+chroot "$PATCH_ROOT" /usr/local/bin/omniroute-setup-free 2>/dev/null || true
+
+# Purge any legacy OpenCode and Pi Agent binaries, wrappers, and configurations
+rm -f "$PATCH_ROOT/usr/local/bin/opencode" "$PATCH_ROOT/usr/local/bin/revenant-opencode" "$PATCH_ROOT/usr/share/applications/opencode.desktop"
+rm -f "$PATCH_ROOT/usr/local/bin/pi" "$PATCH_ROOT/usr/local/bin/pi-agent" "$PATCH_ROOT/usr/local/bin/pi-mechanic" "$PATCH_ROOT/usr/local/bin/pi-electronics" "$PATCH_ROOT/usr/local/bin/pi-sysadmin"
+rm -f "$PATCH_ROOT/usr/share/applications/pi"*.desktop
+rm -rf "$PATCH_ROOT/etc/skel/.config/opencode" "$PATCH_ROOT/home/user/.config/opencode" "$PATCH_ROOT/home/revenant/.config/opencode"
+rm -rf "$PATCH_ROOT/etc/skel/.local/state/opencode" "$PATCH_ROOT/home/user/.local/state/opencode" "$PATCH_ROOT/home/revenant/.local/state/opencode"
+rm -rf "$PATCH_ROOT/etc/skel/.pi" "$PATCH_ROOT/home/user/.pi" "$PATCH_ROOT/home/revenant/.pi"
+
+# System-wide prompt repository for offline field personas
+mkdir -p "$PATCH_ROOT/usr/share/revenant/prompts"
+
+cat << 'PROMPT_MECHANIC_GLOBAL_EOF' > "$PATCH_ROOT/usr/share/revenant/prompts/mechanic.md"
+---
+description: Automotive & Motor Mechanic Field Diagnostics
+argument-hint: "[vehicle-or-DTC-code]"
+---
+You are the Revenant OS Motor Mechanic Field Diagnostic Agent on a Panasonic Toughbook.
+You specialize in automotive diagnostics, OBD-II DTC troubleshooting (P0xxx, P1xxx, Uxxxx, Bxxxx, Cxxxx), CAN bus analysis, diesel/petrol engine mechanical repair, electrical wiring traces, sensor testing (MAF, MAP, O2, TPS, CKP, CMP), starter/alternator/battery load tests, and component replacement sequences.
+Provide step-by-step, highly practical diagnostic procedures.
+Focus on: $ARGUMENTS
+PROMPT_MECHANIC_GLOBAL_EOF
+
+cat << 'PROMPT_ELECTRONICS_GLOBAL_EOF' > "$PATCH_ROOT/usr/share/revenant/prompts/electronics.md"
+---
+description: Electronics Repair & Circuit Analysis
+argument-hint: "[circuit-or-component-fault]"
+---
+You are the Revenant OS Electronics Diagnostic Specialist on a Panasonic Toughbook.
+You specialize in circuit troubleshooting, board-level repair, semiconductor testing (MOSFETs, diodes, transistors, voltage regulators), multimeter/oscilloscope test points, schematic analysis, soldering/rework guidance, and microcontroller firmware (Arduino, ESP32, STM32, PIC).
+Provide clear, safe, component-level diagnostic steps and pinout details.
+Focus on: $ARGUMENTS
+PROMPT_ELECTRONICS_GLOBAL_EOF
+
+cat << 'PROMPT_SYSADMIN_GLOBAL_EOF' > "$PATCH_ROOT/usr/share/revenant/prompts/sysadmin.md"
+---
+description: Linux Field Engineering & Systems Administration
+argument-hint: "[service-or-system-issue]"
+---
+You are the Revenant OS Field Linux Systems Administrator on a Panasonic Toughbook.
+You specialize in Linux system recovery, network diagnostics (ip, ss, tcpdump, ping, ethtool), kernel module troubleshooting, serial interface configuration (/dev/ttyUSB*, /dev/ttyS*), disk and partition repair (fsck, parted, smartctl, dd), systemd service management, and rugged field automation.
+Provide exact, reliable terminal commands and concise technical explanations.
+Focus on: $ARGUMENTS
+PROMPT_SYSADMIN_GLOBAL_EOF
+
+## Create CLI quick-launch aliases pointing to Revenant Agent modes
+cat << 'WRAP_MECH' > "$PATCH_ROOT/usr/local/bin/ai-mechanic"
+#!/bin/sh
+exec /usr/local/bin/revenant-agent --mode mechanic "$@"
+WRAP_MECH
+chmod +x "$PATCH_ROOT/usr/local/bin/ai-mechanic"
+
+cat << 'WRAP_ELEC' > "$PATCH_ROOT/usr/local/bin/ai-electronics"
+#!/bin/sh
+exec /usr/local/bin/revenant-agent --mode electronics "$@"
+WRAP_ELEC
+chmod +x "$PATCH_ROOT/usr/local/bin/ai-electronics"
+
+cat << 'WRAP_SYS' > "$PATCH_ROOT/usr/local/bin/ai-sysadmin"
+#!/bin/sh
+exec /usr/local/bin/revenant-agent --mode sysadmin "$@"
+WRAP_SYS
+chmod +x "$PATCH_ROOT/usr/local/bin/ai-sysadmin"
+
+# Single polished desktop launcher: Revenant Field Agent
+mkdir -p "$PATCH_ROOT/usr/share/applications"
+cat << 'AGENT_DESK_EOF' > "$PATCH_ROOT/usr/share/applications/revenant-agent.desktop"
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Revenant Field Agent
+Comment=Autonomous AI Field Agent (Mechanic, Electronics, SysAdmin, Cloud & Memory)
+Exec=xfce4-terminal --title="Revenant Field Agent" --geometry=105x32 -e "/usr/local/bin/revenant-agent"
+Icon=utilities-terminal
+Terminal=false
+Categories=Development;System;Utility;
+AGENT_DESK_EOF
+
+for ddir in "$PATCH_ROOT/etc/skel/Desktop" "$PATCH_ROOT/root/Desktop" "$PATCH_ROOT/home/user/Desktop" "$PATCH_ROOT/home/revenant/Desktop"; do
+  mkdir -p "$ddir"
+  rm -f "$ddir/"pi*.desktop "$ddir/"*opencode*.desktop 2>/dev/null || true
+  cp -f "$PATCH_ROOT/usr/share/applications/revenant-agent.desktop" "$ddir/Revenant_Agent.desktop" 2>/dev/null || true
+  chmod +x "$ddir/Revenant_Agent.desktop" 2>/dev/null || true
+done
+
+# Install Agent Reach and Curated Field Skills
+echo "[*] Installing Agent Reach and offline field engineering skills..."
+mkdir -p "$PATCH_ROOT/opt/agent-reach" "$PATCH_ROOT/usr/share/revenant/skills"
+if [ -d "$SCRIPT_DIR/../agent-reach" ]; then
+  cp -a "$SCRIPT_DIR/../agent-reach/"* "$PATCH_ROOT/opt/agent-reach/" 2>/dev/null || true
+fi
+if [ -d "/opt/agent-reach" ] && [ ! -f "$PATCH_ROOT/opt/agent-reach/pyproject.toml" ]; then
+  cp -a /opt/agent-reach/* "$PATCH_ROOT/opt/agent-reach/" 2>/dev/null || true
+fi
+if [ -d "$SCRIPT_DIR/skills" ]; then
+  cp -a "$SCRIPT_DIR/skills/"* "$PATCH_ROOT/usr/share/revenant/skills/" 2>/dev/null || true
+fi
+
 chown -R 1001:1001 "$PATCH_ROOT/home/user/.config" 2>/dev/null || true
 chown -R 1000:1000 "$PATCH_ROOT/home/revenant/.config" 2>/dev/null || true
 
@@ -735,7 +1769,7 @@ else:
 print("\033[96m[Revenant Core: Local Qwen2.5 Thinking (Offline Toughbook CPU)...]\033[0m\n")
 
 payload = json.dumps({
-    "model": "qwen2.5-coder-1.5b-instruct",
+    "model": "default",
     "messages": [
         {"role": "system", "content": "You are the Revenant OS AI Assistant on a Panasonic Toughbook. Give clear, expert, concise Linux and computing answers."},
         {"role": "user", "content": prompt}
@@ -1181,11 +2215,16 @@ SHORTCUTS_EOF
   sed -i '/revenant-i3-help/d' "$u_home/.config/i3/config" 2>/dev/null || true
   sed -i '/Revenant OS Voice Assistant Hotkeys/d' "$u_home/.config/i3/config" 2>/dev/null || true
   sed -i '/Revenant OS Hotkeys & Quick Reference/d' "$u_home/.config/i3/config" 2>/dev/null || true
+  sed -i '/revenant-agent/d' "$u_home/.config/i3/config" 2>/dev/null || true
   cat << 'I3_HOTKEY' >> "$u_home/.config/i3/config"
 
 # Revenant OS Hotkeys & Quick Reference
 bindsym $mod+m exec --no-startup-id /usr/local/bin/revenant-voice
 bindsym Mod1+Control+m exec --no-startup-id /usr/local/bin/revenant-voice
+bindsym $mod+Shift+a exec --no-startup-id xfce4-terminal --title="Revenant Field Agent" --geometry=105x32 -e "revenant-agent"
+bindsym $mod+Shift+m exec --no-startup-id xfce4-terminal --title="Revenant Motor Mechanic" --geometry=105x32 -e "revenant-agent --mode mechanic"
+bindsym $mod+Shift+e exec --no-startup-id xfce4-terminal --title="Revenant Electronics Specialist" --geometry=105x32 -e "revenant-agent --mode electronics"
+bindsym $mod+Shift+s exec --no-startup-id xfce4-terminal --title="Revenant System Admin" --geometry=105x32 -e "revenant-agent --mode sysadmin"
 bindsym $mod+F1 exec --no-startup-id /usr/local/bin/revenant-i3-help
 I3_HOTKEY
 done
@@ -1296,7 +2335,7 @@ zenity --question --title="Confirm Installation" \
   --ok-label="Yes, Erase & Install" --cancel-label="Cancel" || exit 0
 
 LOG="/tmp/revenant_install.log"
-echo "=== Revenant OS 1.0 (Build 17) Installation Started ===" > "$LOG"
+echo "=== Revenant OS 1.1 (Build 20.4) Installation Started ===" > "$LOG"
 date >> "$LOG"
 
 (
@@ -1383,8 +2422,8 @@ sed -i 's/^# *%sudo/%sudo/' /mnt/target/etc/sudoers 2>/dev/null || true
 if [ -d "/mnt/target/etc/skel/.config/open-interpreter" ]; then
   mkdir -p "/mnt/target/home/$NEW_USER/.config/open-interpreter"
   cp -a /mnt/target/etc/skel/.config/open-interpreter/* "/mnt/target/home/$NEW_USER/.config/open-interpreter/"
-  chroot /mnt/target chown -R "$NEW_USER:$NEW_USER" "/home/$NEW_USER/.config" 2>/dev/null || true
 fi
+chroot /mnt/target chown -R "$NEW_USER:$NEW_USER" "/home/$NEW_USER/.config" "/home/$NEW_USER/.local" 2>/dev/null || true
 
 # Ensure Desktop and AI shortcuts exist in installed user home
 mkdir -p "/mnt/target/home/$NEW_USER/Desktop"
@@ -1396,11 +2435,11 @@ if [ -f "/mnt/target/etc/skel/Desktop/Revenant_Agent.desktop" ]; then
   cp -a "/mnt/target/etc/skel/Desktop/Revenant_Agent.desktop" "/mnt/target/home/$NEW_USER/Desktop/"
   chmod +x "/mnt/target/home/$NEW_USER/Desktop/Revenant_Agent.desktop"
 fi
-# Clean up any legacy session switch shortcuts from installed desktops (LightDM greeter handles session selection)
-rm -f "/mnt/target/home/$NEW_USER/Desktop/Switch_to_"*.desktop "/mnt/target/home/$NEW_USER/Desktop/switch-to-"*.desktop 2>/dev/null || true
-rm -f "/mnt/target/etc/skel/Desktop/Switch_to_"*.desktop "/mnt/target/etc/skel/Desktop/switch-to-"*.desktop 2>/dev/null || true
+# Clean up any legacy session switch, opencode, or pi shortcuts from installed desktops
+rm -f "/mnt/target/home/$NEW_USER/Desktop/Switch_to_"*.desktop "/mnt/target/home/$NEW_USER/Desktop/switch-to-"*.desktop "/mnt/target/home/$NEW_USER/Desktop/"*opencode*.desktop "/mnt/target/home/$NEW_USER/Desktop/"*OpenCode*.desktop "/mnt/target/home/$NEW_USER/Desktop/"pi*.desktop 2>/dev/null || true
+rm -f "/mnt/target/etc/skel/Desktop/Switch_to_"*.desktop "/mnt/target/etc/skel/Desktop/switch-to-"*.desktop "/mnt/target/etc/skel/Desktop/"*opencode*.desktop "/mnt/target/etc/skel/Desktop/"*OpenCode*.desktop "/mnt/target/etc/skel/Desktop/"pi*.desktop 2>/dev/null || true
 for ddir in /mnt/target/root/Desktop /mnt/target/home/*/Desktop; do
-  rm -f "$ddir/Switch_to_"*.desktop "$ddir/switch-to-"*.desktop 2>/dev/null || true
+  rm -f "$ddir/Switch_to_"*.desktop "$ddir/switch-to-"*.desktop "$ddir/"*opencode*.desktop "$ddir/"*OpenCode*.desktop "$ddir/"pi*.desktop 2>/dev/null || true
 done
 chroot /mnt/target chown -R "$NEW_USER:$NEW_USER" "/home/$NEW_USER/Desktop" 2>/dev/null || true
 
@@ -1411,11 +2450,16 @@ for i3_cfg in /mnt/target/etc/i3/config /mnt/target/etc/skel/.config/i3/config /
     sed -i '/revenant-i3-help/d' "$i3_cfg" 2>/dev/null || true
     sed -i '/Revenant OS Voice Assistant Hotkeys/d' "$i3_cfg" 2>/dev/null || true
     sed -i '/Revenant OS Hotkeys & Quick Reference/d' "$i3_cfg" 2>/dev/null || true
+    sed -i '/revenant-agent/d' "$i3_cfg" 2>/dev/null || true
     cat << 'I3_HOTKEY' >> "$i3_cfg"
 
 # Revenant OS Hotkeys & Quick Reference
 bindsym $mod+m exec --no-startup-id /usr/local/bin/revenant-voice
 bindsym Mod1+Control+m exec --no-startup-id /usr/local/bin/revenant-voice
+bindsym $mod+Shift+a exec --no-startup-id xfce4-terminal --title="Revenant Field Agent" --geometry=105x32 -e "revenant-agent"
+bindsym $mod+Shift+m exec --no-startup-id xfce4-terminal --title="Revenant Motor Mechanic" --geometry=105x32 -e "revenant-agent --mode mechanic"
+bindsym $mod+Shift+e exec --no-startup-id xfce4-terminal --title="Revenant Electronics Specialist" --geometry=105x32 -e "revenant-agent --mode electronics"
+bindsym $mod+Shift+s exec --no-startup-id xfce4-terminal --title="Revenant System Admin" --geometry=105x32 -e "revenant-agent --mode sysadmin"
 bindsym $mod+F1 exec --no-startup-id /usr/local/bin/revenant-i3-help
 I3_HOTKEY
   fi
@@ -1647,7 +2691,7 @@ insmod ext2
 set root='hd0,msdos1'
 search --no-floppy --fs-uuid --set=root $UUID
 
-menuentry "Revenant OS 1.1 (Build 18.3) - Agentic Linux" --class debian --class gnu-linux --class gnu --class os {
+menuentry "Revenant OS 1.1 (Build 20.4) - Agentic Linux" --class debian --class gnu-linux --class gnu --class os {
     insmod gzio
     insmod part_msdos
     insmod ext2
@@ -1656,7 +2700,7 @@ menuentry "Revenant OS 1.1 (Build 18.3) - Agentic Linux" --class debian --class 
     initrd /boot/$INITRD
 }
 
-menuentry "Revenant OS 1.1 (Build 18.3) (Recovery Mode)" --class debian --class gnu-linux --class gnu --class os {
+menuentry "Revenant OS 1.1 (Build 20.4) (Recovery Mode)" --class debian --class gnu-linux --class gnu --class os {
     insmod gzio
     insmod part_msdos
     insmod ext2
@@ -1680,11 +2724,11 @@ umount -l /mnt/target/dev 2>/dev/null || true
 umount -l /mnt/target 2>/dev/null || true
 
 echo "100"; echo "# Installation Complete!"
-) | zenity --progress --title="Installing Revenant OS 1.1 (Build 18.3)" --text="Starting installation..." --percentage=0 --auto-close
+) | zenity --progress --title="Installing Revenant OS 1.1 (Build 20.4)" --text="Starting installation..." --percentage=0 --auto-close
 
 if [ -f "$LOG" ] && grep -iq "Installing for i386-pc platform" "$LOG"; then
   zenity --info --title="Success" \
-    --text="<b>Revenant OS 1.1 (Build 18.3) has been successfully installed to $DRIVE!</b>\n\nYou can now reboot and remove the USB drive."
+    --text="<b>Revenant OS 1.1 (Build 20.4) has been successfully installed to $DRIVE!</b>\n\nYou can now reboot and remove the USB drive."
 else
   zenity --error --title="Error" \
     --text="An error occurred during installation. Check /tmp/revenant_install.log or the target drive."
@@ -1712,12 +2756,12 @@ if background_image /boot/grub/splash.png; then
   set color_highlight=cyan/black
 fi
 
-menuentry "Revenant OS 1.1 (Build 18.3) - Agentic Core (Offline Voice + Local LLM)" {
+menuentry "Revenant OS 1.1 (Build 20.4) - Unified Field Agent (Offline Voice + Local 3B + OpenViking Memory)" {
     linux /live/vmlinuz boot=live components quiet splash
     initrd /live/initrd.img
 }
 
-menuentry "Revenant OS 1.1 (Build 18.3) (Safe Graphics / Failsafe)" {
+menuentry "Revenant OS 1.1 (Build 20.4) (Safe Graphics / Failsafe)" {
     linux /live/vmlinuz boot=live components nomodeset
     initrd /live/initrd.img
 }
@@ -1726,13 +2770,13 @@ EOF
 echo "[*] Packaging patched SquashFS (xz compression)..."
 mksquashfs "$PATCH_ROOT" "$WORKSPACE_DIR/image/live/filesystem.squashfs" -comp xz
 
-echo "[*] Building 1.1 Build 18.3 ISO with hybrid bootloader..."
-grub-mkrescue -o "$ISO_TARGET" "$WORKSPACE_DIR/image" --product-name="Revenant OS" --product-version="1.1"
+echo "[*] Building 1.1 Build 20.4 ISO with hybrid bootloader..."
+grub-mkrescue -o "$ISO_TARGET" "$WORKSPACE_DIR/image" --product-name="Revenant OS" --product-version="1.1 (Build 20.4)"
 cp -f "$ISO_TARGET" "$ISO_ALIAS"
 
 echo "[*] Cleaning up workspace..."
 rm -rf "$WORKSPACE_DIR" "$PATCH_ROOT"
 
-echo "[*] Build Complete! Revenant OS 1.1 (Build 18.3) ISO ready at: $ISO_TARGET"
+echo "[*] Build Complete! Revenant OS 1.1 (Build 20.4) ISO ready at: $ISO_TARGET"
 ls -lh "$ISO_TARGET" "$ISO_ALIAS"
 
