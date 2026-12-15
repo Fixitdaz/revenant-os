@@ -26,6 +26,10 @@
 > **Revenant OS 1.1 (Build 18.3) Stable Release**  
 > Revenant OS 1.1 (Build 18.3) is our official, field-tested stable production release. It features full-duplex offline voice interaction (Whisper Speech-to-Text + Piper Text-to-Speech), complete Debian login screen de-branding with custom cybernetic visual assets, an obsidian black top panel dark theme, single-window voice coordination (`Super+M`), a comprehensive [i3 Window Manager Manual](./docs/06-I3-USER-MANUAL.md), and system slimming (~350MB RAM reclaimed by purging legacy cloud proxies and unused services). Experimental builds and new hardware drivers remain isolated on the `beta` branch.
 
+> [!NOTE]
+> **Latest Beta Channel — Build 21.1 (Master Mechanic & Field Commander Suite)**  
+> Available via `sudo revenant-update --beta`: adds live bottom telemetry HUD, `/compact` & `/save`/`/load` sessions, `@file` tagging, `/handsfree` workshop voice mode, `/diag` hardware/serial sweep, 8 offline field skill packs, offline **28,220+ OBD-II/OEM DTC database** (`/dtc`), **UK DVSA MOT History API** (`/mot`), **NHTSA VIN/Recalls** (`/vin`, `/recalls`), private **Bring-Your-Own-Manual** PDF indexer (`/manual`), **Operation CHARM** connector (`/charm`), and offline OTA rollback (`--rollback`). See [**07: Master Mechanic & Diagnostic Suite**](./docs/07-MASTER-MECHANIC-SUITE.md).
+
 ---
 
 ## ⚡ Overview
@@ -147,6 +151,7 @@ Explore our dedicated documentation in the [`docs/`](./docs) directory:
 - [**04: Toughbook Hardware Optimization**](./docs/04-HARDWARE-OPTIMIZATION.md) - Hotkeys, battery tuning, and display drivers.
 - [**05: Over-The-Air (OTA) Updates**](./docs/05-OTA-UPDATER.md) - Updating installed systems over the air.
 - [**06: i3 Window Manager Beginner's Manual**](./docs/06-I3-USER-MANUAL.md) - Jargon-free guide, visual splitting diagrams, workflows, and complete keybinding cheat sheet.
+- [**07: Master Mechanic & Diagnostic Suite**](./docs/07-MASTER-MECHANIC-SUITE.md) - Offline 28k+ DTC database (`/dtc`), UK DVSA MOT History API (`/mot`), NHTSA VIN/Recalls (`/vin`, `/recalls`), private Haynes/OEM PDF manual indexer (`/manual`), Operation CHARM connector (`/charm`), and offline field skills.
 
 ---
 
