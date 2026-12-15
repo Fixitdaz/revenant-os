@@ -198,6 +198,16 @@ fi
 echo "Snapshot: v$CURRENT_VER (Build $CURRENT_BUILD) taken at $(date -Iseconds)" > "$OTA_BACKUP_DIR/meta.txt"
 echo -e "${GREEN}[✓] Pre-update OTA snapshot saved to $OTA_BACKUP_DIR${RESET}"
 
+# Safe Clean-Room Check: remove leftover builder account ONLY if another non-root user exists and current sudo user is not fixitdaz
+if id "fixitdaz" >/dev/null 2>&1 && [ "${SUDO_USER:-}" != "fixitdaz" ]; then
+  OTHER_USERS=$(awk -F: '$3 >= 1000 && $1 != "fixitdaz" && $1 != "nobody" {print $1}' /etc/passwd | head -n 1)
+  if [ -n "$OTHER_USERS" ]; then
+    userdel -r -f fixitdaz >/dev/null 2>&1 || true
+    rm -rf /home/fixitdaz /etc/sudoers.d/*fixitdaz* 2>/dev/null || true
+    echo -e "${GREEN}[✓] Cleaned up legacy builder account.${RESET}"
+  fi
+fi
+
 # TIER 0: Login Greeter & Desktop Account Selection (Purge Stuck Autologin)
 echo ""
 echo -e "${CYAN}${BOLD}[0/5] Configuring LightDM Login Screen & Account Selection...${RESET}"

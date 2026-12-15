@@ -10,7 +10,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORKSPACE_DIR="/var/tmp/toughbook_rebuild_1_1"
 PATCH_ROOT="/var/tmp/patch_root_1_1"
 ISO_SOURCE="$SCRIPT_DIR/revenant_os_toughbook_v15_5.iso"
-ISO_TARGET="$SCRIPT_DIR/revenant_os_1.1_build20.4.iso"
+ISO_TARGET="$SCRIPT_DIR/revenant_os_1.1_build21.1.iso"
 ISO_ALIAS="$SCRIPT_DIR/revenant_os_latest.iso"
 CACHE_DIR="/var/tmp/revenant_cache"
 
@@ -75,7 +75,8 @@ chroot "$PATCH_ROOT" apt-get install -y --no-install-recommends \
   dmenu \
   feh \
   ufw \
-  python3-prompt-toolkit
+  python3-prompt-toolkit \
+  poppler-utils
 
 # Install Bitwarden Desktop deb
 if [ -f "$CACHE_DIR/Bitwarden-amd64.deb" ]; then
@@ -2398,6 +2399,12 @@ else
   chroot /mnt/target useradd -m -s /usr/bin/fish -G sudo,adm,audio,video,netdev,plugdev,dialout,wireshark "$NEW_USER" >> "$LOG" 2>&1 || true
 fi
 
+# Clean-room installer check: remove any legacy builder account unless user explicitly chose it
+if [ "$NEW_USER" != "fixitdaz" ] && chroot /mnt/target id "fixitdaz" &>/dev/null; then
+  chroot /mnt/target userdel -r -f fixitdaz >> "$LOG" 2>&1 || true
+  rm -rf /mnt/target/home/fixitdaz /mnt/target/etc/sudoers.d/*fixitdaz* 2>/dev/null || true
+fi
+
 # Direct shadow crypt hashing: 100% reliable, immune to PAM chauthtok errors
 USER_HASH=$(chroot /mnt/target openssl passwd -6 "$NEW_PASS")
 chroot /mnt/target usermod -p "$USER_HASH" "$NEW_USER" >> "$LOG" 2>&1 || true
@@ -2724,11 +2731,11 @@ umount -l /mnt/target/dev 2>/dev/null || true
 umount -l /mnt/target 2>/dev/null || true
 
 echo "100"; echo "# Installation Complete!"
-) | zenity --progress --title="Installing Revenant OS 1.1 (Build 20.4)" --text="Starting installation..." --percentage=0 --auto-close
+) | zenity --progress --title="Installing Revenant OS 1.1 (Build 21.1)" --text="Starting installation..." --percentage=0 --auto-close
 
 if [ -f "$LOG" ] && grep -iq "Installing for i386-pc platform" "$LOG"; then
   zenity --info --title="Success" \
-    --text="<b>Revenant OS 1.1 (Build 20.4) has been successfully installed to $DRIVE!</b>\n\nYou can now reboot and remove the USB drive."
+    --text="<b>Revenant OS 1.1 (Build 21.1) has been successfully installed to $DRIVE!</b>\n\nYou can now reboot and remove the USB drive."
 else
   zenity --error --title="Error" \
     --text="An error occurred during installation. Check /tmp/revenant_install.log or the target drive."
@@ -2741,6 +2748,28 @@ mkdir -p "$PATCH_ROOT/etc/revenant" "$PATCH_ROOT/usr/local/bin"
 cp "$SCRIPT_DIR/version.json" "$PATCH_ROOT/etc/revenant/version.json"
 cp "$SCRIPT_DIR/tools/revenant-update" "$PATCH_ROOT/usr/local/bin/revenant-update"
 chmod +x "$PATCH_ROOT/usr/local/bin/revenant-update"
+
+echo "[*] Running Clean-Room Privacy Sanitization Pass on SquashFS..."
+# Remove any leftover personal builder accounts, home directories, Wi-Fi creds, SSH keys, and histories
+chroot "$PATCH_ROOT" userdel -r -f fixitdaz 2>/dev/null || true
+rm -rf "$PATCH_ROOT/home/fixitdaz" "$PATCH_ROOT/etc/sudoers.d/"*fixitdaz* 2>/dev/null || true
+echo "revenant" > "$PATCH_ROOT/etc/hostname"
+cat << 'HOSTS_EOF' > "$PATCH_ROOT/etc/hosts"
+127.0.0.1	localhost
+127.0.1.1	revenant
+::1		localhost ip6-localhost ip6-loopback
+HOSTS_EOF
+rm -f "$PATCH_ROOT/etc/NetworkManager/system-connections/"* 2>/dev/null || true
+rm -rf "$PATCH_ROOT/root/.ssh/"* "$PATCH_ROOT/home/"*/.ssh/* 2>/dev/null || true
+rm -f "$PATCH_ROOT/root/.bash_history" "$PATCH_ROOT/home/"*/.bash_history 2>/dev/null || true
+rm -f "$PATCH_ROOT/root/.local/share/fish/fish_history" "$PATCH_ROOT/home/"*/.local/share/fish/fish_history 2>/dev/null || true
+for rev_dir in "$PATCH_ROOT/root/.revenant" "$PATCH_ROOT/home/"*/.revenant "$PATCH_ROOT/etc/skel/.revenant"; do
+  if [ -d "$rev_dir" ]; then
+    rm -f "$rev_dir/cloud.conf" "$rev_dir/dvsa_mot.json" "$rev_dir/manuals.db" "$rev_dir/agent_history" "$rev_dir/agent_memory.json" 2>/dev/null || true
+    rm -rf "$rev_dir/sessions/"* 2>/dev/null || true
+  fi
+done
+rm -f "$PATCH_ROOT/var/log/"*.log "$PATCH_ROOT/var/log/apt/"*.log 2>/dev/null || true
 
 echo "[*] Writing GRUB bootloader configuration for ISO..."
 cat << 'EOF' > "$WORKSPACE_DIR/image/boot/grub/grub.cfg"
@@ -2756,13 +2785,13 @@ if background_image /boot/grub/splash.png; then
   set color_highlight=cyan/black
 fi
 
-menuentry "Revenant OS 1.1 (Build 20.4) - Unified Field Agent (Offline Voice + Local 3B + OpenViking Memory)" {
-    linux /live/vmlinuz boot=live components quiet splash
+menuentry "Revenant OS 1.1 (Build 21.1) - Unified Field Agent (Offline Voice + Local 3B + OpenViking Memory)" {
+    linux /live/vmlinuz boot=live components username=user hostname=revenant quiet splash
     initrd /live/initrd.img
 }
 
-menuentry "Revenant OS 1.1 (Build 20.4) (Safe Graphics / Failsafe)" {
-    linux /live/vmlinuz boot=live components nomodeset
+menuentry "Revenant OS 1.1 (Build 21.1) (Safe Graphics / Failsafe)" {
+    linux /live/vmlinuz boot=live components username=user hostname=revenant nomodeset
     initrd /live/initrd.img
 }
 EOF
@@ -2770,13 +2799,13 @@ EOF
 echo "[*] Packaging patched SquashFS (xz compression)..."
 mksquashfs "$PATCH_ROOT" "$WORKSPACE_DIR/image/live/filesystem.squashfs" -comp xz
 
-echo "[*] Building 1.1 Build 20.4 ISO with hybrid bootloader..."
-grub-mkrescue -o "$ISO_TARGET" "$WORKSPACE_DIR/image" --product-name="Revenant OS" --product-version="1.1 (Build 20.4)"
+echo "[*] Building 1.1 Build 21.1 ISO with hybrid bootloader..."
+grub-mkrescue -o "$ISO_TARGET" "$WORKSPACE_DIR/image" --product-name="Revenant OS" --product-version="1.1 (Build 21.1)"
 cp -f "$ISO_TARGET" "$ISO_ALIAS"
 
 echo "[*] Cleaning up workspace..."
 rm -rf "$WORKSPACE_DIR" "$PATCH_ROOT"
 
-echo "[*] Build Complete! Revenant OS 1.1 (Build 20.4) ISO ready at: $ISO_TARGET"
+echo "[*] Build Complete! Revenant OS 1.1 (Build 21.1) ISO ready at: $ISO_TARGET"
 ls -lh "$ISO_TARGET" "$ISO_ALIAS"
 
