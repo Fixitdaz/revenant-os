@@ -296,7 +296,7 @@ cat << 'AGENT_EOF' > "$PATCH_ROOT/usr/local/bin/revenant-agent"
 # Engines: Local (Qwen 2.5 Coder 3B) & OmniRoute/Cloud API (/cloud, /local)
 # Hardware: Toughbook CF-52 Mic Boost, Whisper STT, Piper TTS & Telemetry
 # ==============================================================================
-import sys, os, json, re, urllib.request, urllib.error, subprocess, glob, time, signal, atexit, shutil, select
+import sys, os, json, re, urllib.request, urllib.error, urllib.parse, html, sqlite3, subprocess, glob, time, signal, atexit, shutil, select
 
 try:
     import termios, tty
@@ -340,6 +340,7 @@ You can inspect the system and run actions using:
 - [EXEC: bash_command] to execute terminal commands (e.g. [EXEC: df -h], [EXEC: ip a])
 - [READ: filepath] to view file contents
 - [WRITE: filepath | content] to create or update files
+- [FETCH: https://url] to fetch web docs or datasheets when in Cloud mode
 Keep explanations brief and action-oriented."""
     },
     "mechanic": {
@@ -351,6 +352,9 @@ You can run diagnostic actions using:
 - [EXEC: bash_command] to run diagnostic commands (e.g. candump can0, dmesg, serial queries)
 - [READ: filepath] to view logs or DTC manuals
 - [WRITE: filepath | content] to record vehicle inspection notes
+- [DTC: P0300] to look up OBD-II / OEM fault codes in the offline database
+- [MANUAL: query] to search the user's private indexed workshop manuals
+- [FETCH: https://url] to fetch OBD-II DTC codes or wiring info when in Cloud mode
 Provide step-by-step, highly practical diagnostic procedures."""
     },
     "electronics": {
@@ -362,6 +366,7 @@ You can inspect and flash hardware using:
 - [EXEC: bash_command] to run commands (e.g. lsusb, dmesg, minicom, avrdude, esptool)
 - [READ: filepath] to inspect pinouts or datasheets
 - [WRITE: filepath | content] to write firmware or notes
+- [FETCH: https://url] to fetch component datasheets or pinouts when in Cloud mode
 Provide clear, safe, component-level diagnostic steps and pinout details."""
     },
     "sysadmin": {
@@ -373,6 +378,7 @@ You can perform administrative recovery using:
 - [EXEC: bash_command] to execute recovery actions
 - [READ: filepath] to read configs and system logs
 - [WRITE: filepath | content] to patch system configurations
+- [FETCH: https://url] to fetch manpages or advisories when in Cloud mode
 Provide exact, reliable terminal commands and concise technical explanations."""
     }
 }
@@ -382,7 +388,40 @@ CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
 CLOUD_CONF_PATH = os.path.join(CONFIG_DIR, "cloud.conf")
 MEMORY_FALLBACK_PATH = os.path.join(CONFIG_DIR, "agent_memory.json")
 HISTORY_PATH = os.path.join(CONFIG_DIR, "agent_history")
+SESSIONS_DIR = os.path.join(CONFIG_DIR, "sessions")
+SKILLS_DIR = "/usr/share/revenant/skills"
+DTC_DB_PATH = "/usr/share/revenant/automotive/dtc_codes.db"
+OBDEX_JSON_PATH = "/usr/share/revenant/automotive/obdex_generic.json"
+MANUALS_DB_PATH = os.path.join(CONFIG_DIR, "manuals.db")
+DVSA_CONF_PATH = os.path.join(CONFIG_DIR, "dvsa_mot.json")
+CHARM_CONF_PATH = os.path.join(CONFIG_DIR, "charm.conf")
 PID_FILE = "/tmp/revenant_agent.pid"
+
+ANSI_ESCAPE_RE = re.compile(
+    r'\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]|[\x00-\x08\x0b-\x1f\x7f]'
+)
+
+DESTRUCTIVE_PATTERNS = [
+    re.compile(r'(?:^|[;&|]\s*)(?:sudo\s+)?rm\s+-[a-zA-Z]*r[a-zA-Z]*f?\s+/(?:\s|$|\*)', re.IGNORECASE),
+    re.compile(r'(?:^|[;&|]\s*)(?:sudo\s+)?mkfs(?:\.\w+)?\b', re.IGNORECASE),
+    re.compile(r'(?:^|[;&|]\s*)(?:sudo\s+)?dd\b.*\bof=/dev/(?:sd|nvme|mmcblk|vd|hd)', re.IGNORECASE),
+    re.compile(r':\(\)\s*\{\s*:\|:&\s*\}\s*;:', re.IGNORECASE),
+    re.compile(r'>\s*/dev/(?:sd|nvme|mmcblk|vd|hd)', re.IGNORECASE),
+    re.compile(r'(?:^|[;&|]\s*)(?:sudo\s+)?shred\b.*\s/dev/', re.IGNORECASE),
+    re.compile(r'(?:^|[;&|]\s*)(?:sudo\s+)?chmod\s+-R\s+777\s+/(?:\s|$)', re.IGNORECASE),
+]
+
+def sanitize_display(text):
+    """Strip ANSI/VT100 escape sequences and control characters before terminal display."""
+    if not text:
+        return ""
+    return ANSI_ESCAPE_RE.sub("", text)
+
+def is_destructive_command(cmd):
+    """Return True if cmd matches a catastrophic/destructive system pattern."""
+    if not cmd:
+        return False
+    return any(p.search(cmd) for p in DESTRUCTIVE_PATTERNS)
 
 def load_config():
     os.makedirs(CONFIG_DIR, exist_ok=True)
@@ -411,10 +450,12 @@ def save_config(cfg):
 app_cfg = load_config()
 VOICE_ENABLED = app_cfg.get("voice_enabled", False)
 KAMIKAZE_MODE = app_cfg.get("kamikaze_mode", False)
+HANDSFREE_MODE = False
 mic_requested = False
 current_mode = app_cfg.get("default_mode", "general")
 current_engine = app_cfg.get("default_engine", "local")
 current_speech_proc = None
+telemetry_cache = {"ts": 0.0, "text": ""}
 
 def cleanup_pid():
     try:
@@ -471,9 +512,18 @@ def speak_text(text):
     clean = re.sub(r'[*`#_"\']', '', clean).strip()
     if clean:
         stop_speech()
-        cmd = f"echo '{clean}' | /opt/piper/piper -m /opt/piper/models/en_US-lessac-medium.onnx --output_raw 2>/dev/null | aplay -r 22050 -f S16_LE -t raw - 2>/dev/null"
         try:
-            current_speech_proc = subprocess.Popen(cmd, shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            piper_proc = subprocess.Popen(
+                ["/opt/piper/piper", "-m", "/opt/piper/models/en_US-lessac-medium.onnx", "--output_raw"],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+            )
+            current_speech_proc = subprocess.Popen(
+                ["aplay", "-r", "22050", "-f", "S16_LE", "-t", "raw", "-"],
+                stdin=piper_proc.stdout, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            )
+            piper_proc.stdout.close()
+            piper_proc.stdin.write(clean.encode("utf-8"))
+            piper_proc.stdin.close()
         except Exception:
             pass
 
@@ -571,13 +621,13 @@ def transcribe_voice(wav_path="/tmp/revenant_voice.wav"):
         pass
     return ""
 
-def handle_mic_input():
+def handle_mic_input(auto_send=False):
     if record_voice(duration=5):
         transcript = transcribe_voice()
         if transcript:
             print(f"{GREEN}✓ Speech recognized:{RESET} {BOLD}\"{transcript}\"{RESET}")
-            print(f"{DIM}(Review or edit prompt below, then hit Enter to execute){RESET}\n")
-            set_input_buffer(transcript)
+            if not auto_send:
+                print(f"{DIM}(Review or edit prompt below, then hit Enter to execute){RESET}\n")
             return transcript
         else:
             print(f"{YELLOW}[No speech detected or transcription empty]{RESET}\n")
@@ -608,6 +658,52 @@ def get_system_telemetry():
         pass
     return " | ".join(telemetry)
 
+def get_cached_telemetry(ttl=10.0):
+    now = time.time()
+    if now - telemetry_cache["ts"] > ttl or not telemetry_cache["text"]:
+        telemetry_cache["text"] = get_system_telemetry()
+        telemetry_cache["ts"] = now
+    return telemetry_cache["text"]
+
+def get_bottom_toolbar():
+    eng = "LOCAL:3B" if current_engine == "local" else f"CLOUD:{load_cloud_config().get('model', 'auto')}"
+    exec_mode = "KAMIKAZE" if KAMIKAZE_MODE else "SAFE[Y/n]"
+    voice = "ON" if VOICE_ENABLED else "OFF"
+    hf = " | HF:ON" if HANDSFREE_MODE else ""
+    telem = get_cached_telemetry()
+    telem_part = f" | {telem}" if telem else ""
+    return HTML(
+        f" <b>{html.escape(eng)}</b> | Mode: <b>{html.escape(current_mode)}</b> | "
+        f"Exec: <b>{exec_mode}</b> | Voice: <b>{voice}</b>{hf}{html.escape(telem_part)} "
+    )
+
+def run_hardware_sweep():
+    sections = []
+    cmds = [
+        ("System & Uptime", "uname -srm; uptime -p 2>/dev/null || uptime"),
+        ("Memory & Disk", "free -h | head -n 2; df -h /"),
+        ("Thermals", "sensors 2>/dev/null | head -n 12 || true"),
+        ("Network Interfaces", "ip -brief addr 2>/dev/null || true"),
+        ("CAN / Serial / OBD-II", "ls -l /dev/ttyUSB* /dev/ttyACM* /dev/rfcomm* 2>/dev/null || echo 'No USB/RFCOMM serial devices'; ip link show type can 2>/dev/null || true"),
+        ("USB Devices", "lsusb 2>/dev/null | head -n 15 || true"),
+    ]
+    for title, cmd in cmds:
+        try:
+            out = subprocess.check_output(cmd, shell=True, stderr=subprocess.DEVNULL, text=True, timeout=5).strip()
+            if out:
+                sections.append(f"=== {title} ===\n{out}")
+        except Exception:
+            pass
+    bats = glob.glob('/sys/class/power_supply/BAT*')
+    for b in bats:
+        try:
+            cap = open(os.path.join(b, 'capacity')).read().strip()
+            stat = open(os.path.join(b, 'status')).read().strip()
+            sections.append(f"=== {os.path.basename(b)} ===\nCapacity: {cap}% ({stat})")
+        except Exception:
+            pass
+    return "\n\n".join(sections)
+
 def load_cloud_config():
     os.makedirs(CONFIG_DIR, exist_ok=True)
     conf = {
@@ -628,6 +724,7 @@ def save_cloud_config(conf):
     try:
         with open(CLOUD_CONF_PATH, 'w') as f:
             json.dump(conf, f, indent=2)
+        os.chmod(CLOUD_CONF_PATH, 0o600)
     except Exception:
         pass
 
@@ -823,12 +920,383 @@ def create_keybindings():
     except Exception:
         return None
 
+def fetch_url_text(url):
+    """Fetch an HTTP/HTTPS URL and return sanitized plain text (max 4000 chars)."""
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return "Error: Only http:// and https:// URLs are allowed."
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "RevenantOS-Agent/21.0"})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            raw = resp.read(200_000).decode("utf-8", errors="replace")
+        raw = re.sub(r'<(script|style)[^>]*>.*?</\1>', ' ', raw, flags=re.DOTALL | re.IGNORECASE)
+        text = html.unescape(re.sub(r'<[^>]+>', ' ', raw))
+        text = re.sub(r'\s+', ' ', text).strip()
+        return text[:4000] if text else "(Empty response body)"
+    except Exception as e:
+        return f"Error fetching URL: {e}"
+
+def lookup_dtc(code, make=None, db_path=DTC_DB_PATH, json_path=OBDEX_JSON_PATH):
+    """Look up an OBD-II / OEM fault code in the offline SQLite or JSON database."""
+    norm_code = re.sub(r'[^A-Z0-9]', '', code.strip().upper())
+    if not norm_code:
+        return "Usage: /dtc <CODE> [make] (e.g. /dtc P0420 or /dtc P1336 peugeot)"
+    results = []
+    if os.path.isfile(db_path):
+        try:
+            conn = sqlite3.connect(db_path)
+            cur = conn.cursor()
+            tables = [r[0] for r in cur.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
+            for tbl in tables:
+                cols = [c[1] for c in cur.execute(f'PRAGMA table_info("{tbl}")').fetchall()]
+                low_map = {c.lower(): c for c in cols}
+                code_col = next((low_map[k] for k in ("code", "dtc", "dtc_code", "fault_code") if k in low_map), None)
+                desc_col = next((low_map[k] for k in ("description", "desc", "meaning", "definition", "summary") if k in low_map), None)
+                brand_col = next((low_map[k] for k in ("manufacturer", "brand", "make", "oem") if k in low_map), None)
+                if not (code_col and desc_col):
+                    continue
+                if brand_col and make:
+                    sql = f'SELECT "{code_col}", "{desc_col}", "{brand_col}" FROM "{tbl}" WHERE UPPER("{code_col}") = ? AND LOWER("{brand_col}") LIKE ? LIMIT 15'
+                    rows = cur.execute(sql, (norm_code, f"%{make.strip().lower()}%")).fetchall()
+                elif brand_col:
+                    sql = f'SELECT "{code_col}", "{desc_col}", "{brand_col}" FROM "{tbl}" WHERE UPPER("{code_col}") = ? LIMIT 15'
+                    rows = cur.execute(sql, (norm_code,)).fetchall()
+                else:
+                    sql = f'SELECT "{code_col}", "{desc_col}" FROM "{tbl}" WHERE UPPER("{code_col}") = ? LIMIT 15'
+                    rows = [(r[0], r[1], "Generic") for r in cur.execute(sql, (norm_code,)).fetchall()]
+                for c_val, d_val, b_val in rows:
+                    results.append(f"[{b_val or 'Generic'}] {c_val}: {d_val}")
+            conn.close()
+        except Exception as e:
+            results.append(f"SQLite DTC query error: {e}")
+
+    if not results and os.path.isfile(json_path):
+        try:
+            with open(json_path, 'r', encoding='utf-8', errors='ignore') as f:
+                data = json.load(f)
+            if isinstance(data, dict) and norm_code in data:
+                entry = data[norm_code]
+                desc = entry.get("description", entry) if isinstance(entry, dict) else str(entry)
+                results.append(f"[OBDex Generic] {norm_code}: {desc}")
+            elif isinstance(data, list):
+                for item in data:
+                    if isinstance(item, dict) and str(item.get("code", "")).upper() == norm_code:
+                        results.append(f"[OBDex Generic] {norm_code}: {item.get('description', item)}")
+                        break
+        except Exception:
+            pass
+
+    if not results:
+        if not os.path.isfile(db_path) and not os.path.isfile(json_path):
+            return "Offline DTC database not found. Run 'sudo revenant-update' to download the 28,220+ code database."
+        return f"No exact offline match found for {norm_code}" + (f" (make: {make})" if make else "") + "."
+    return "\n".join(results[:15])
+
+def nhtsa_decode_vin(vin):
+    """Decode a 17-character VIN using the free public-domain NHTSA vPIC API."""
+    clean_vin = re.sub(r'[^A-Za-z0-9]', '', vin.strip().upper())
+    if len(clean_vin) < 11:
+        return "Please provide a valid VIN (11-17 alphanumeric characters)."
+    url = f"https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/{urllib.parse.quote(clean_vin)}?format=json"
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "RevenantOS-Agent/21.1"})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        row = (data.get("Results") or [{}])[0]
+        fields = [
+            ("Year", "ModelYear"), ("Make", "Make"), ("Model", "Model"), ("Trim", "Trim"),
+            ("Body", "BodyClass"), ("Engine Cyl", "EngineCylinders"), ("Displacement (L)", "DisplacementL"),
+            ("Fuel", "FuelTypePrimary"), ("Drive", "DriveType"), ("Plant", "PlantCountry")
+        ]
+        lines = [f"VIN: {clean_vin}"]
+        for label, key in fields:
+            val = str(row.get(key) or "").strip()
+            if val and val != "Not Applicable":
+                lines.append(f"  {label}: {val}")
+        err = str(row.get("ErrorText") or "").strip()
+        if err and not err.startswith("0"):
+            lines.append(f"  Note: {err}")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"NHTSA vPIC API error: {e}"
+
+def nhtsa_recalls_complaints(make, model, year):
+    """Fetch official NHTSA safety recalls and owner defect complaints for a vehicle."""
+    q_make = urllib.parse.quote(make.strip())
+    q_model = urllib.parse.quote(model.strip())
+    q_year = urllib.parse.quote(str(year).strip())
+    out = [f"NHTSA Recalls & Complaints for {year} {make} {model}:"]
+    for kind, endpoint in [
+        ("Recalls", f"https://api.nhtsa.gov/recalls/recallsByVehicle?make={q_make}&model={q_model}&modelYear={q_year}"),
+        ("Complaints", f"https://api.nhtsa.gov/complaints/complaintsByVehicle?make={q_make}&model={q_model}&modelYear={q_year}")
+    ]:
+        try:
+            req = urllib.request.Request(endpoint, headers={"User-Agent": "RevenantOS-Agent/21.1"})
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            items = data.get("results") or []
+            out.append(f"\n--- {kind} ({len(items)} total, showing up to 5) ---")
+            for idx, item in enumerate(items[:5], 1):
+                if kind == "Recalls":
+                    comp = item.get("Component", "Unknown")
+                    summ = (item.get("Summary") or "")[:240]
+                    rem = (item.get("Remedy") or "")[:200]
+                    out.append(f"{idx}. [{comp}] {summ}\n   Remedy: {rem}")
+                else:
+                    comp = item.get("components", "Unknown")
+                    summ = (item.get("summary") or "")[:240]
+                    out.append(f"{idx}. [{comp}] {summ}")
+        except Exception as e:
+            out.append(f"\n--- {kind} Error: {e} ---")
+    return "\n".join(out)
+
+def load_dvsa_config():
+    if os.path.isfile(DVSA_CONF_PATH):
+        try:
+            with open(DVSA_CONF_PATH, 'r') as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return {}
+
+def save_dvsa_config(conf):
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    with open(DVSA_CONF_PATH, 'w') as f:
+        json.dump(conf, f, indent=2)
+    os.chmod(DVSA_CONF_PATH, 0o600)
+
+def dvsa_mot_lookup(reg):
+    """Query the official UK DVSA MOT History API for a UK registration plate."""
+    clean_reg = re.sub(r'[^A-Za-z0-9]', '', reg.strip().upper())
+    if not clean_reg:
+        return "Usage: /mot <UK_REGISTRATION> (or /mot setup)"
+    conf = load_dvsa_config()
+    if not all(conf.get(k) for k in ("client_id", "client_secret", "api_key", "token_url")):
+        return (
+            "UK DVSA MOT API is not configured yet.\n"
+            "1. Register for free credentials at: https://documentation.history.mot.api.gov.uk/\n"
+            "2. Run '/mot setup' inside Revenant Agent to save your Client ID, Secret, API Key, and Token URL."
+        )
+    try:
+        token_body = urllib.parse.urlencode({
+            "grant_type": "client_credentials",
+            "client_id": conf["client_id"],
+            "client_secret": conf["client_secret"],
+            "scope": "https://tapi.dvsa.gov.uk/.default"
+        }).encode("utf-8")
+        t_req = urllib.request.Request(
+            conf["token_url"], data=token_body,
+            headers={"Content-Type": "application/x-www-form-urlencoded"}
+        )
+        with urllib.request.urlopen(t_req, timeout=10) as resp:
+            access_token = json.loads(resp.read().decode("utf-8")).get("access_token")
+        if not access_token:
+            return "DVSA OAuth2 error: no access_token returned."
+        headers = {"Authorization": f"Bearer {access_token}", "X-API-Key": conf["api_key"], "Accept": "application/json"}
+        data = None
+        for api_url in (
+            f"https://history.mot.api.gov.uk/v1/trade/vehicles/registration/{clean_reg}",
+            f"https://history.mot.api.gov.uk/trade/vehicles/mot-tests?registration={clean_reg}"
+        ):
+            try:
+                v_req = urllib.request.Request(api_url, headers=headers)
+                with urllib.request.urlopen(v_req, timeout=10) as v_resp:
+                    data = json.loads(v_resp.read().decode("utf-8", errors="replace"))
+                break
+            except urllib.error.HTTPError as he:
+                if he.code == 404:
+                    continue
+                raise
+        if not data:
+            return f"No DVSA MOT record found for registration {clean_reg}."
+        veh = data[0] if isinstance(data, list) else data
+        lines = [
+            f"UK DVSA MOT History: {veh.get('registration', clean_reg)} — "
+            f"{veh.get('make', '')} {veh.get('model', '')} ({veh.get('primaryColour', '')}, {veh.get('fuelType', '')})",
+            f"First Used: {veh.get('firstUsedDate', 'N/A')}"
+        ]
+        for test in (veh.get("motTests") or [])[:5]:
+            lines.append(
+                f"\n  [{test.get('completedDate', 'N/A')}] {test.get('testResult', '')} "
+                f"| Odometer: {test.get('odometerValue', '?')} {test.get('odometerUnit', '')}"
+            )
+            for defect in (test.get("defects") or test.get("rfrAndComments") or []):
+                dtype = defect.get("type", "")
+                dtext = defect.get("text", "")
+                lines.append(f"    - ({dtype}) {dtext}")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"DVSA MOT API error: {e}"
+
+def init_manuals_db(db_path=MANUALS_DB_PATH):
+    os.makedirs(os.path.dirname(db_path), exist_ok=True)
+    conn = sqlite3.connect(db_path)
+    conn.execute("CREATE TABLE IF NOT EXISTS manuals_meta (id INTEGER PRIMARY KEY AUTOINCREMENT, tag TEXT, filename TEXT, chunks INTEGER, imported_at TEXT)")
+    conn.execute("CREATE VIRTUAL TABLE IF NOT EXISTS manuals_fts USING fts5(tag, filename, chunk_num, content)")
+    conn.commit()
+    return conn
+
+def import_workshop_manual(filepath, tag=None, db_path=MANUALS_DB_PATH):
+    """Extract text from a user-owned PDF/TXT/MD manual and index it locally in SQLite FTS5."""
+    exp_path = os.path.expanduser(filepath.strip())
+    if not os.path.isfile(exp_path):
+        return f"Error: File not found: {exp_path}"
+    ext = os.path.splitext(exp_path)[1].lower()
+    raw_text = ""
+    if ext == ".pdf":
+        if shutil.which("pdftotext"):
+            proc = subprocess.run(["pdftotext", exp_path, "-"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=60)
+            if proc.returncode == 0:
+                raw_text = proc.stdout
+        if not raw_text:
+            try:
+                import pypdf
+                reader = pypdf.PdfReader(exp_path)
+                raw_text = "\n".join(page.extract_text() or "" for page in reader.pages)
+            except Exception:
+                pass
+        if not raw_text:
+            return "Error: Could not extract PDF text. Ensure 'poppler-utils' (pdftotext) is installed."
+    else:
+        with open(exp_path, 'r', encoding='utf-8', errors='ignore') as f:
+            raw_text = f.read()
+    raw_text = re.sub(r'\s+\n', '\n', raw_text).strip()
+    if not raw_text:
+        return "Error: Manual file contained no readable text."
+
+    fname = os.path.basename(exp_path)
+    manual_tag = re.sub(r'[^a-zA-Z0-9_-]', '-', (tag or os.path.splitext(fname)[0]).strip())
+    chunks = []
+    step, size = 1050, 1200
+    for i in range(0, len(raw_text), step):
+        chunk = raw_text[i:i + size].strip()
+        if chunk:
+            chunks.append(chunk)
+
+    conn = init_manuals_db(db_path)
+    conn.execute("DELETE FROM manuals_meta WHERE tag = ? AND filename = ?", (manual_tag, fname))
+    conn.execute("DELETE FROM manuals_fts WHERE tag = ? AND filename = ?", (manual_tag, fname))
+    for idx, chunk in enumerate(chunks, 1):
+        conn.execute("INSERT INTO manuals_fts (tag, filename, chunk_num, content) VALUES (?, ?, ?, ?)", (manual_tag, fname, str(idx), chunk))
+    conn.execute(
+        "INSERT INTO manuals_meta (tag, filename, chunks, imported_at) VALUES (?, ?, ?, ?)",
+        (manual_tag, fname, len(chunks), time.strftime("%Y-%m-%d %H:%M:%S"))
+    )
+    conn.commit()
+    conn.close()
+    return f"Indexed '{fname}' under tag '{manual_tag}' ({len(chunks)} searchable sections)."
+
+def search_workshop_manuals(query, limit=5, db_path=MANUALS_DB_PATH):
+    """Search locally indexed private workshop manuals via SQLite FTS5."""
+    if not os.path.isfile(db_path):
+        return "No workshop manuals indexed yet. Drop PDFs in ~/Workshop-Manuals/ and run /manual import <path>."
+    q = query.strip()
+    if not q:
+        return "Usage: /manual search <query>"
+    conn = init_manuals_db(db_path)
+    rows = []
+    tokens = re.findall(r'[A-Za-z0-9_]+', q)
+    fts_q = " ".join(f'"{t}"' for t in tokens) if tokens else ""
+    try:
+        if fts_q:
+            rows = conn.execute(
+                "SELECT tag, filename, chunk_num, content FROM manuals_fts WHERE manuals_fts MATCH ? ORDER BY rank LIMIT ?",
+                (fts_q, limit)
+            ).fetchall()
+    except Exception:
+        rows = []
+    if not rows:
+        rows = conn.execute(
+            "SELECT tag, filename, chunk_num, content FROM manuals_fts WHERE content LIKE ? LIMIT ?",
+            (f"%{q}%", limit)
+        ).fetchall()
+    conn.close()
+    if not rows:
+        return f"No matching sections found in your workshop manuals for '{q}'."
+    return "\n\n".join(f"[{tag} | {fname} | section #{cnum}]\n{content}" for tag, fname, cnum, content in rows)
+
+def list_workshop_manuals(db_path=MANUALS_DB_PATH):
+    if not os.path.isfile(db_path):
+        return "No workshop manuals indexed yet."
+    conn = init_manuals_db(db_path)
+    rows = conn.execute("SELECT tag, filename, chunks, imported_at FROM manuals_meta ORDER BY id DESC").fetchall()
+    conn.close()
+    if not rows:
+        return "No workshop manuals indexed yet."
+    return "\n".join(f"  - [{tag}] {fname} ({chunks} sections, imported {ts})" for tag, fname, chunks, ts in rows)
+
+def delete_workshop_manual(tag_or_name, db_path=MANUALS_DB_PATH):
+    if not os.path.isfile(db_path):
+        return "No workshop manuals indexed yet."
+    target = tag_or_name.strip()
+    conn = init_manuals_db(db_path)
+    cur = conn.execute("DELETE FROM manuals_meta WHERE tag = ? OR filename = ?", (target, target))
+    conn.execute("DELETE FROM manuals_fts WHERE tag = ? OR filename = ?", (target, target))
+    conn.commit()
+    conn.close()
+    return f"Removed '{target}' ({cur.rowcount} manual record(s))." if cur.rowcount else f"Manual '{target}' not found."
+
+def load_charm_config():
+    conf = {"base_url": "https://charm.li"}
+    if os.path.isfile(CHARM_CONF_PATH):
+        try:
+            with open(CHARM_CONF_PATH, 'r') as f:
+                conf.update(json.load(f))
+        except Exception:
+            pass
+    return conf
+
+def save_charm_config(conf):
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    with open(CHARM_CONF_PATH, 'w') as f:
+        json.dump(conf, f, indent=2)
+
+def expand_file_mentions(text):
+    """Expand @/path, @~/path, or @./path tokens into attached file contents."""
+    matches = re.findall(r'(?:^|\s)@((?:/|~/|\./)[^\s]+)', text)
+    if not matches:
+        return text
+    attachments = []
+    seen = set()
+    for raw_path in matches:
+        exp = os.path.expanduser(raw_path)
+        if exp in seen or not os.path.isfile(exp):
+            continue
+        seen.add(exp)
+        try:
+            with open(exp, 'r', errors='ignore') as f:
+                content = f.read(4000)
+            print(f"{GREEN}[Attached @{raw_path} ({len(content)} chars)]{RESET}")
+            attachments.append(f"[Attached File: {exp}]\n{content}")
+        except Exception as e:
+            print(f"{YELLOW}[!] Could not read @{raw_path}: {e}{RESET}")
+    if attachments:
+        return text + "\n\n" + "\n\n".join(attachments)
+    return text
+
 def execute_tool(action_type, payload):
     global KAMIKAZE_MODE
     if action_type == "EXEC":
         cmd = payload.strip()
+        safe_disp = sanitize_display(cmd)
+        if is_destructive_command(cmd):
+            print(f"\n{RED}{BOLD}⚠️  DESTRUCTIVE COMMAND BLOCKED BY SAFETY GUARDRAIL:{RESET} {CYAN}{safe_disp}{RESET}")
+            confirm = input(f"{RED}Type YES in capitals to override and execute: {RESET}").strip()
+            if confirm != "YES":
+                print(f"{GREEN}Destructive command cancelled.{RESET}")
+                return "Destructive command blocked by safety guardrail."
+            try:
+                proc = subprocess.run(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+                output = proc.stdout.strip()
+                print(f"{DIM}{output}{RESET}\n")
+                return f"Exit code {proc.returncode}\nOutput:\n{output}"
+            except subprocess.TimeoutExpired:
+                print(f"{RED}[Command timed out after 60s]{RESET}")
+                return "Command timed out after 60 seconds."
+            except Exception as e:
+                return f"Error executing command: {e}"
         if KAMIKAZE_MODE:
-            print(f"\n{RED}{BOLD}⚡ Auto-Executing (Kamikaze):{RESET} {CYAN}{cmd}{RESET}")
+            print(f"\n{RED}{BOLD}⚡ Auto-Executing (Kamikaze):{RESET} {CYAN}{safe_disp}{RESET}")
             try:
                 proc = subprocess.run(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
                 output = proc.stdout.strip()
@@ -840,7 +1308,7 @@ def execute_tool(action_type, payload):
             except Exception as e:
                 return f"Error executing command: {e}"
         else:
-            print(f"\n{YELLOW}{BOLD}▶ Proposed Action:{RESET} {CYAN}{cmd}{RESET}")
+            print(f"\n{YELLOW}{BOLD}▶ Proposed Action:{RESET} {CYAN}{safe_disp}{RESET}")
             choice = input(f"{YELLOW}Execute? [Y/n/edit]: {RESET}").strip().lower()
             if choice in ('', 'y', 'yes'):
                 try:
@@ -869,7 +1337,7 @@ def execute_tool(action_type, payload):
         try:
             with open(path, 'r', errors='ignore') as f:
                 content = f.read(4000)
-            print(f"{GREEN}[Read {path} ({len(content)} chars)]{RESET}")
+            print(f"{GREEN}[Read {sanitize_display(path)} ({len(content)} chars)]{RESET}")
             return f"Contents of {path}:\n{content}"
         except Exception as e:
             return f"Error reading {path}: {e}"
@@ -878,14 +1346,39 @@ def execute_tool(action_type, payload):
         parts = payload.split('|', 1)
         if len(parts) == 2:
             path, content = parts[0].strip(), parts[1].strip()
+            if not KAMIKAZE_MODE:
+                preview = sanitize_display(content[:200]) + ("..." if len(content) > 200 else "")
+                print(f"\n{YELLOW}{BOLD}▶ Proposed File Write:{RESET} {CYAN}{sanitize_display(path)}{RESET}")
+                print(f"{DIM}{preview}{RESET}")
+                choice = input(f"{YELLOW}Write file? [Y/n]: {RESET}").strip().lower()
+                if choice not in ('', 'y', 'yes'):
+                    print(f"{RED}File write cancelled by user.{RESET}")
+                    return "File write rejected by user."
             try:
                 with open(path, 'w') as f:
                     f.write(content)
-                print(f"{GREEN}[Wrote to {path}]{RESET}")
+                print(f"{GREEN}[Wrote to {sanitize_display(path)}]{RESET}")
                 return f"Successfully written to {path}"
             except Exception as e:
                 return f"Error writing to {path}: {e}"
         return "Error: Invalid WRITE syntax. Use [WRITE: filepath | content]"
+
+    elif action_type == "FETCH":
+        url = payload.strip()
+        print(f"{CYAN}[Fetching {sanitize_display(url)}...]{RESET}")
+        return fetch_url_text(url)
+
+    elif action_type == "DTC":
+        parts = payload.strip().split(None, 1)
+        code = parts[0] if parts else ""
+        make = parts[1] if len(parts) > 1 else None
+        print(f"{CYAN}[Offline DTC Lookup: {sanitize_display(code)}]{RESET}")
+        return lookup_dtc(code, make=make)
+
+    elif action_type == "MANUAL":
+        q = payload.strip()
+        print(f"{CYAN}[Searching Workshop Manuals: {sanitize_display(q)}]{RESET}")
+        return search_workshop_manuals(q)
 
     return "Unknown tool action."
 
@@ -1085,11 +1578,11 @@ def print_banner():
     else:
         print(f"{CYAN}OmniRoute: Standby (Auto-boots on /cloud with out-of-the-box free tiers){RESET}")
     print(f"{DIM}Shortcuts: Ctrl+C (Copy) | Ctrl+V (Paste) | Ctrl+Z (Undo) | Ctrl+Q (Exit){RESET}")
-    print(f"{DIM}Commands: /sysadmin | /kamikaze | /voice on/off | /cloud | /local | /help | exit{RESET}")
-    print(f"{CYAN}Hotkeys:  Press <Super>+M anytime to speak directly into this window.{RESET}\n")
+    print(f"{DIM}Commands: /sysadmin | /kamikaze | /handsfree | /diag | /compact | /save | /skills | /help{RESET}")
+    print(f"{CYAN}Tip:      Tag files inline with @/path/to/file or press <Super>+M for voice.{RESET}\n")
 
 def run_agent_loop(initial_prompt=None, initial_mic=False):
-    global VOICE_ENABLED, KAMIKAZE_MODE, mic_requested, current_mode, current_engine, app_cfg
+    global VOICE_ENABLED, KAMIKAZE_MODE, HANDSFREE_MODE, mic_requested, current_mode, current_engine, app_cfg
 
     # Ensure OmniRoute is stopped cleanly on exit to preserve Toughbook RAM
     atexit.register(lambda: stop_omniroute(announce=False))
@@ -1108,10 +1601,15 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
     slash_commands = [
         '/mechanic', '/electronics', '/sysadmin', '/general',
         '/kamikaze', '/kamikaze on', '/kamikaze off', '/yolo', '/auto',
+        '/handsfree', '/handsfree on', '/handsfree off',
+        '/dtc', '/vin', '/recalls', '/tsb', '/mot', '/mot setup',
+        '/manual import', '/manual search', '/manual list', '/manual delete',
+        '/charm', '/charm config', '/charm fetch',
         '/cloud', '/cloud start', '/cloud stop', '/cloud free', '/cloud models', '/cloud model', '/cloud config', '/local',
-        '/remember', '/recall',
+        '/remember', '/recall', '/compact', '/save', '/load', '/sessions',
+        '/skills', '/skill', '/fetch',
         '/voice', '/voice on', '/voice off', '/mute', '/unmute',
-        '/mic', '/talk', '/listen', '/clear', '/sysinfo', '/hw', '/help', 'exit', 'quit'
+        '/mic', '/talk', '/listen', '/clear', '/sysinfo', '/hw', '/diag', '/help', 'exit', 'quit'
     ]
 
     session = None
@@ -1122,22 +1620,25 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
                 auto_suggest=AutoSuggestFromHistory(),
                 completer=WordCompleter(slash_commands, ignore_case=True, sentence=True),
                 key_bindings=create_keybindings(),
+                bottom_toolbar=get_bottom_toolbar,
                 style=Style.from_dict({
                     'auto-suggest': '#777777 italic',
                     'prompt': '#00ff88 bold',
+                    'bottom-toolbar': 'bg:#181c28 #d0d7e2',
                 })
             )
         except Exception:
             session = None
 
     pending_user_input = initial_prompt
+    prefill_input = ""
     if initial_mic:
-        handle_mic_input()
+        prefill_input = handle_mic_input()
 
     while True:
         if mic_requested:
             mic_requested = False
-            handle_mic_input()
+            prefill_input = handle_mic_input()
 
         p = PERSONAS.get(current_mode, PERSONAS["general"])
         col = p["color"]
@@ -1145,6 +1646,22 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
         if pending_user_input:
             user_input = pending_user_input
             pending_user_input = None
+        elif HANDSFREE_MODE and not prefill_input:
+            try:
+                hf_raw = input(f"\n{CYAN}[Hands-Free] Press Enter to speak (5s), or type a command (/handsfree off to exit): {RESET}").strip()
+                if not hf_raw:
+                    transcript = handle_mic_input(auto_send=True)
+                    if not transcript:
+                        continue
+                    user_input = transcript
+                else:
+                    user_input = hf_raw
+            except KeyboardInterrupt:
+                print(f"\n{DIM}(Ctrl+C: Copy | Type /handsfree off or Ctrl+Q to exit){RESET}")
+                continue
+            except EOFError:
+                print(f"\n{YELLOW}Exiting Revenant Agent. Goodbye!{RESET}")
+                break
         else:
             try:
                 if session is not None:
@@ -1155,12 +1672,14 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
                         prompt_html = HTML(f"<b><ansimagenta>{current_mode}</ansimagenta></b> ❯ ")
                     elif current_mode == "general":
                         prompt_html = HTML(f"<b><ansicyan>{current_mode}</ansicyan></b> ❯ ")
-                    user_input = session.prompt(prompt_html).strip()
+                    user_input = session.prompt(prompt_html, default=prefill_input).strip()
+                    prefill_input = ""
                 else:
                     user_input = input(f"{col}{BOLD}{current_mode} ❯ {RESET}").strip()
+                    prefill_input = ""
             except (VoiceTrigger, InterruptedError):
                 mic_requested = False
-                handle_mic_input()
+                prefill_input = handle_mic_input()
                 continue
             except KeyboardInterrupt:
                 if mic_requested:
@@ -1369,16 +1888,221 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
 
         # Utility commands
         elif cmd_lower in ('/mic', '/talk', '/listen'):
-            handle_mic_input()
+            prefill_input = handle_mic_input()
+            continue
+        elif cmd_lower in ('/handsfree on', 'handsfree on'):
+            HANDSFREE_MODE = True
+            VOICE_ENABLED = True
+            app_cfg['voice_enabled'] = True
+            save_config(app_cfg)
+            print(f"\n{GREEN}[✓] Hands-Free Workshop Mode ENABLED (Voice talkback ON).{RESET}\n")
+            speak_text("Hands free workshop mode enabled.")
+            continue
+        elif cmd_lower in ('/handsfree off', 'handsfree off'):
+            HANDSFREE_MODE = False
+            print(f"\n{YELLOW}[✓] Hands-Free Workshop Mode DISABLED.{RESET}\n")
+            continue
+        elif cmd_lower in ('/handsfree', 'handsfree'):
+            HANDSFREE_MODE = not HANDSFREE_MODE
+            if HANDSFREE_MODE:
+                VOICE_ENABLED = True
+                app_cfg['voice_enabled'] = True
+                save_config(app_cfg)
+            state = f"{GREEN}ENABLED{RESET}" if HANDSFREE_MODE else f"{YELLOW}DISABLED{RESET}"
+            print(f"\n{CYAN}[*] Hands-Free Workshop Mode is now {state}.{RESET}\n")
+            continue
+        elif cmd_lower == '/compact':
+            if len(history) <= 4:
+                print(f"{YELLOW}[*] Conversation is already compact ({len(history)} messages).{RESET}\n")
+                continue
+            print(f"{CYAN}[*] Compacting older conversation turns...{RESET}")
+            older = history[1:-2]
+            convo_dump = "\n".join(f"{m['role']}: {m['content'][:400]}" for m in older)
+            summary_prompt = [
+                {"role": "system", "content": "Summarize the key findings, commands run, and current state in 4 concise bullet points."},
+                {"role": "user", "content": convo_dump[:3000]}
+            ]
+            summary = ""
+            try:
+                summary = call_model(summary_prompt, max_tokens=220)
+            except Exception:
+                summary = ""
+            if not summary:
+                summary = "\n".join(f"- {m['role']}: {m['content'][:120]}" for m in older[-4:])
+            history = [history[0], {"role": "assistant", "content": f"[Compacted Session Summary]\n{summary}"}] + history[-2:]
+            print(f"{GREEN}[✓] Context compacted to {len(history)} messages.{RESET}\n")
+            continue
+        elif cmd_lower.startswith('/save'):
+            os.makedirs(SESSIONS_DIR, exist_ok=True)
+            raw_name = user_input[5:].strip() or time.strftime("session_%Y%m%d_%H%M%S")
+            safe_name = re.sub(r'[^a-zA-Z0-9_-]', '_', raw_name)
+            sess_path = os.path.join(SESSIONS_DIR, f"{safe_name}.json")
+            with open(sess_path, 'w') as f:
+                json.dump({"mode": current_mode, "engine": current_engine, "history": history}, f, indent=2)
+            print(f"{GREEN}[✓] Session saved as '{safe_name}'.{RESET}\n")
+            continue
+        elif cmd_lower.startswith('/load '):
+            raw_name = user_input[6:].strip()
+            safe_name = re.sub(r'[^a-zA-Z0-9_-]', '_', raw_name)
+            sess_path = os.path.join(SESSIONS_DIR, f"{safe_name}.json")
+            if not os.path.isfile(sess_path):
+                print(f"{RED}[!] Session '{safe_name}' not found. Run /sessions to list saved sessions.{RESET}\n")
+                continue
+            with open(sess_path, 'r') as f:
+                data = json.load(f)
+            current_mode = data.get("mode", current_mode)
+            history = data.get("history", history)
+            print(f"{GREEN}[✓] Loaded session '{safe_name}' ({len(history)} messages, mode: {current_mode}).{RESET}\n")
+            continue
+        elif cmd_lower == '/sessions':
+            os.makedirs(SESSIONS_DIR, exist_ok=True)
+            files = sorted(glob.glob(os.path.join(SESSIONS_DIR, "*.json")))
+            if files:
+                print(f"\n{CYAN}{BOLD}Saved Sessions:{RESET}")
+                for fp in files:
+                    print(f"  - {os.path.splitext(os.path.basename(fp))[0]}")
+                print()
+            else:
+                print(f"\n{YELLOW}[No saved sessions yet. Use /save <name>]{RESET}\n")
+            continue
+        elif cmd_lower == '/skills':
+            found = sorted(glob.glob(os.path.join(SKILLS_DIR, "*", "SKILL.md")))
+            if found:
+                print(f"\n{CYAN}{BOLD}Installed Offline Field Skills:{RESET}")
+                for fp in found:
+                    print(f"  - {os.path.basename(os.path.dirname(fp))}")
+                print(f"\n{DIM}Load a skill into context with: /skill <name>{RESET}\n")
+            else:
+                print(f"\n{YELLOW}[No offline skills found in {SKILLS_DIR}]{RESET}\n")
+            continue
+        elif cmd_lower.startswith('/skill '):
+            raw_sk = user_input[7:].strip()
+            safe_sk = re.sub(r'[^a-zA-Z0-9_-]', '', raw_sk)
+            sk_path = os.path.join(SKILLS_DIR, safe_sk, "SKILL.md")
+            if os.path.isfile(sk_path):
+                with open(sk_path, 'r', errors='ignore') as f:
+                    sk_text = f.read(4000)
+                history.append({"role": "user", "content": f"[Loaded Offline Skill: {safe_sk}]\n{sk_text}"})
+                print(f"{GREEN}[✓] Loaded offline skill '{safe_sk}' into conversation context.{RESET}\n")
+            else:
+                print(f"{RED}[!] Skill '{safe_sk}' not found. Run /skills to list available skills.{RESET}\n")
+            continue
+        elif cmd_lower.startswith('/fetch '):
+            url = user_input[7:].strip()
+            fetched = fetch_url_text(url)
+            print(f"\n{CYAN}{BOLD}Fetched {sanitize_display(url)}:{RESET}\n{fetched[:800]}\n")
+            history.append({"role": "user", "content": f"[Fetched URL: {url}]\n{fetched}"})
+            continue
+        elif cmd_lower.startswith('/dtc'):
+            parts = user_input[4:].strip().split(None, 1)
+            if not parts:
+                print(f"{YELLOW}Usage: /dtc <CODE> [make] (e.g. /dtc P0420 or /dtc P1336 peugeot){RESET}\n")
+                continue
+            code = parts[0]
+            make = parts[1] if len(parts) > 1 else None
+            res = lookup_dtc(code, make=make)
+            print(f"\n{YELLOW}{BOLD}Offline DTC Lookup ({code.upper()}):{RESET}\n{res}\n")
+            history.append({"role": "user", "content": f"[Offline DTC Database Result for {code.upper()}]\n{res}"})
+            continue
+        elif cmd_lower.startswith('/vin'):
+            vin = user_input[4:].strip()
+            if not vin:
+                print(f"{YELLOW}Usage: /vin <17-char-VIN>{RESET}\n")
+                continue
+            res = nhtsa_decode_vin(vin)
+            print(f"\n{CYAN}{BOLD}NHTSA vPIC VIN Decode:{RESET}\n{res}\n")
+            history.append({"role": "user", "content": f"[NHTSA vPIC VIN Decode]\n{res}"})
+            continue
+        elif cmd_lower.startswith('/recalls') or cmd_lower.startswith('/tsb'):
+            arg_str = user_input.split(None, 1)[1] if len(user_input.split(None, 1)) > 1 else ""
+            parts = arg_str.strip().split()
+            if len(parts) < 3:
+                print(f"{YELLOW}Usage: /recalls <make> <model> <year> (e.g. /recalls peugeot 207 2009 or /recalls honda accord 2013){RESET}\n")
+                continue
+            year = parts[-1]
+            make = parts[0]
+            model = " ".join(parts[1:-1])
+            res = nhtsa_recalls_complaints(make, model, year)
+            print(f"\n{CYAN}{BOLD}{res}{RESET}\n")
+            history.append({"role": "user", "content": res})
+            continue
+        elif cmd_lower == '/mot setup':
+            conf = load_dvsa_config()
+            print(f"\n{CYAN}{BOLD}--- UK DVSA MOT History API Setup (Free GOV.UK OGL) ---{RESET}")
+            print(f"{DIM}Register at: https://documentation.history.mot.api.gov.uk/{RESET}")
+            cid = input(f"Client ID [{conf.get('client_id', '')}]: ").strip() or conf.get('client_id', '')
+            csec = input(f"Client Secret [{'***' if conf.get('client_secret') else ''}]: ").strip() or conf.get('client_secret', '')
+            akey = input(f"API Key (X-API-Key) [{'***' if conf.get('api_key') else ''}]: ").strip() or conf.get('api_key', '')
+            turl = input(f"OAuth2 Token URL [{conf.get('token_url', 'https://login.microsoftonline.com/<tenantId>/oauth2/v2.0/token')}]: ").strip() or conf.get('token_url', '')
+            save_dvsa_config({"client_id": cid, "client_secret": csec, "api_key": akey, "token_url": turl})
+            print(f"{GREEN}[✓] DVSA MOT credentials saved (0600) to {DVSA_CONF_PATH}.{RESET}\n")
+            continue
+        elif cmd_lower.startswith('/mot'):
+            reg = user_input[4:].strip()
+            if not reg:
+                print(f"{YELLOW}Usage: /mot <UK_REG> or /mot setup{RESET}\n")
+                continue
+            res = dvsa_mot_lookup(reg)
+            print(f"\n{CYAN}{BOLD}UK DVSA MOT Lookup:{RESET}\n{res}\n")
+            if "not configured yet" not in res:
+                history.append({"role": "user", "content": res})
+            continue
+        elif cmd_lower.startswith('/manual'):
+            sub = user_input[7:].strip()
+            if sub.lower().startswith('import '):
+                rest = sub[7:].strip()
+                parts = rest.rsplit(None, 1) if (len(rest.split()) >= 2 and not os.path.exists(rest)) else [rest]
+                fpath = parts[0]
+                mtag = parts[1] if len(parts) > 1 else None
+                print(f"{CYAN}[*] Indexing workshop manual into local SQLite FTS5...{RESET}")
+                print(f"{GREEN}{import_workshop_manual(fpath, tag=mtag)}{RESET}\n")
+            elif sub.lower().startswith('search '):
+                q = sub[7:].strip()
+                res = search_workshop_manuals(q)
+                print(f"\n{CYAN}{BOLD}Workshop Manual Search ('{q}'):{RESET}\n{res}\n")
+                if "No matching" not in res and "No workshop manuals" not in res:
+                    history.append({"role": "user", "content": f"[Workshop Manual Excerpts for '{q}']\n{res}"})
+            elif sub.lower() == 'list':
+                print(f"\n{CYAN}{BOLD}Indexed Private Workshop Manuals:{RESET}\n{list_workshop_manuals()}\n")
+            elif sub.lower().startswith('delete '):
+                target = sub[7:].strip()
+                print(f"{YELLOW}{delete_workshop_manual(target)}{RESET}\n")
+            else:
+                print(f"{YELLOW}Usage: /manual import <path> [tag] | /manual search <query> | /manual list | /manual delete <tag>{RESET}\n")
+            continue
+        elif cmd_lower.startswith('/charm'):
+            sub = user_input[6:].strip()
+            conf = load_charm_config()
+            if sub.lower().startswith('config '):
+                new_url = sub[7:].strip().rstrip('/')
+                conf['base_url'] = new_url
+                save_charm_config(conf)
+                print(f"{GREEN}[✓] Operation CHARM endpoint set to: {new_url}{RESET}\n")
+            elif sub.lower().startswith('fetch '):
+                target = sub[6:].strip()
+                url = target if target.startswith('http') else f"{conf['base_url'].rstrip('/')}/{target.lstrip('/')}"
+                res = fetch_url_text(url)
+                print(f"\n{CYAN}{BOLD}Operation CHARM ({sanitize_display(url)}):{RESET}\n{res[:1200]}\n")
+                history.append({"role": "user", "content": f"[Operation CHARM Reference: {url}]\n{res}"})
+            else:
+                print(f"\n{CYAN}{BOLD}Operation CHARM Connector (Factory Service Manuals 1982–2013):{RESET}")
+                print(f"  Configured URL: {BOLD}{conf['base_url']}{RESET}")
+                print(f"  Official P2P Archive Peer: {DIM}charm.li:17471{RESET}")
+                print(f"  Commands: {BOLD}/charm config <http://local-nas-or-mirror>{RESET} | {BOLD}/charm fetch <path_or_url>{RESET}\n")
             continue
         elif cmd_lower == '/clear':
             history = [{"role": "system", "content": PERSONAS[current_mode]["prompt"]}]
             print(f"{GREEN}[✓] Conversation context reset.{RESET}\n")
             continue
         elif cmd_lower in ('/sysinfo', '/hw'):
-            print(f"\n{CYAN}{BOLD}Toughbook Hardware Diagnostics:{RESET}")
-            subprocess.run("uname -a; uptime; free -h; df -h /; sensors 2>/dev/null || true", shell=True)
+            print(f"\n{CYAN}{BOLD}Toughbook Hardware & Serial Diagnostics:{RESET}")
+            print(run_hardware_sweep())
             print()
+            continue
+        elif cmd_lower == '/diag':
+            sweep = run_hardware_sweep()
+            print(f"\n{CYAN}{BOLD}Toughbook Hardware & Serial Sweep:{RESET}\n{sweep}\n")
+            pending_user_input = f"Analyze this Toughbook hardware & serial diagnostic sweep and highlight any warnings, thermal/battery issues, or attached OBD/serial devices:\n\n{sweep}"
             continue
         elif cmd_lower in ('/help', '/?'):
             print(f"\n{CYAN}{BOLD}Revenant Field Agent Commands:{RESET}")
@@ -1386,13 +2110,26 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             print(f"  {BOLD}/electronics{RESET}     Switch to Circuit Board, Multimeter & Microcontroller mode")
             print(f"  {BOLD}/sysadmin{RESET}        Switch to Linux Recovery, Network & Serial Comms mode")
             print(f"  {BOLD}/general{RESET}         Switch to General Computing & Scripting mode")
-            print(f"  {BOLD}/kamikaze [on/off]{RESET} Toggle autonomous auto-execution (no [Y/n] per step)")
+            print(f"  {BOLD}/kamikaze [on/off]{RESET} Toggle autonomous auto-execution (with safety guardrail)")
+            print(f"  {BOLD}/handsfree [on/off]{RESET} Toggle hands-free workshop voice loop (STT + TTS)")
             print(f"  {BOLD}/voice [on/off]{RESET}   Toggle or set Piper voice talkback (persisted)")
             print(f"  {BOLD}/cloud [start/stop]{RESET} Toggle or manage OmniRoute / Cloud API (RAM-managed)")
             print(f"  {BOLD}/cloud free{RESET}         Connect verified free-tier providers (OpenCode, Pollinations, etc.)")
             print(f"  {BOLD}/cloud models{RESET}       List all available models registered in OmniRoute")
             print(f"  {BOLD}/cloud model <id>{RESET}   Switch active OmniRoute model (e.g. auto, opencode/qwen...)")
             print(f"  {BOLD}/local{RESET}           Switch to Offline Local 3B Model (shuts down OmniRoute)")
+            print(f"  {BOLD}/hw | /diag{RESET}       Hardware/serial sweep (/diag sends sweep to agent)")
+            print(f"  {BOLD}/skills | /skill <n>{RESET} List or load offline field skill packs")
+            print(f"  {BOLD}/dtc <code [make]>{RESET} Offline 28,220+ OBD-II / OEM fault code lookup")
+            print(f"  {BOLD}/vin <VIN>{RESET}         Decode VIN via free NHTSA vPIC API")
+            print(f"  {BOLD}/recalls <mk md yr>{RESET} Check NHTSA official recalls & complaints")
+            print(f"  {BOLD}/mot <reg | setup>{RESET} Query UK DVSA MOT History API")
+            print(f"  {BOLD}/manual <cmd>{RESET}      Import/search your own Haynes/OEM PDFs offline")
+            print(f"  {BOLD}/charm [cfg|fetch]{RESET} Connect to Operation CHARM or self-hosted mirror")
+            print(f"  {BOLD}/compact{RESET}          Summarize older turns to save local 4K context")
+            print(f"  {BOLD}/save | /load | /sessions{RESET} Save and resume named troubleshooting sessions")
+            print(f"  {BOLD}/fetch <url>{RESET}      Fetch a web page or datasheet into context")
+            print(f"  {BOLD}@/path/to/file{RESET}    Attach a file's contents directly inside any prompt")
             print(f"  {BOLD}/remember <text>{RESET}  Save knowledge/facts into OpenViking memory")
             print(f"  {BOLD}/recall <query>{RESET}   Search OpenViking memory database")
             print(f"  {BOLD}/mic{RESET}             Record 5s query from Toughbook microphone")
@@ -1401,6 +2138,8 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             print(f"  {BOLD}<Esc> / Ctrl+C{RESET}   Instantly cancel thinking or speech")
             print(f"  {BOLD}exit{RESET}             Exit agent\n")
             continue
+
+        user_input = expand_file_mentions(user_input)
 
         # Query OpenViking for relevant memory context
         mem_context = query_openviking(user_input)
@@ -1428,7 +2167,7 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             # Autonomous multi-step tool chaining loop (up to 10 rounds)
             current_resp = response
             for round_num in range(10):
-                tool_matches = re.findall(r'\[(EXEC|READ|WRITE):\s*(.*?)\]', current_resp, re.DOTALL)
+                tool_matches = re.findall(r'\[(EXEC|READ|WRITE|FETCH|DTC|MANUAL):\s*(.*?)\]', current_resp, re.DOTALL)
                 if not tool_matches:
                     break
                 for action_type, payload in tool_matches:
@@ -1442,7 +2181,7 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
                 history.append({"role": "assistant", "content": followup})
                 current_resp = followup
                 # If this is the concluding response with no more tool calls, speak final report!
-                if not re.search(r'\[(EXEC|READ|WRITE):\s*(.*?)\]', followup):
+                if not re.search(r'\[(EXEC|READ|WRITE|FETCH|DTC|MANUAL):\s*(.*?)\]', followup):
                     speak_text(followup)
 
             print()
@@ -2748,6 +3487,23 @@ mkdir -p "$PATCH_ROOT/etc/revenant" "$PATCH_ROOT/usr/local/bin"
 cp "$SCRIPT_DIR/version.json" "$PATCH_ROOT/etc/revenant/version.json"
 cp "$SCRIPT_DIR/tools/revenant-update" "$PATCH_ROOT/usr/local/bin/revenant-update"
 chmod +x "$PATCH_ROOT/usr/local/bin/revenant-update"
+
+echo "[*] Bundling offline field skills, DTC databases, and Workshop-Manuals directory..."
+mkdir -p "$PATCH_ROOT/usr/share/revenant/skills" "$PATCH_ROOT/usr/share/revenant/automotive" "$PATCH_ROOT/etc/skel/Workshop-Manuals"
+if [ -d "$SCRIPT_DIR/skills" ]; then
+  cp -a "$SCRIPT_DIR/skills/"* "$PATCH_ROOT/usr/share/revenant/skills/" 2>/dev/null || true
+fi
+curl -fsSL --connect-timeout 10 "https://raw.githubusercontent.com/Wal33D/dtc-database/main/data/dtc_codes.db" -o "$PATCH_ROOT/usr/share/revenant/automotive/dtc_codes.db" 2>/dev/null || true
+curl -fsSL --connect-timeout 10 "https://raw.githubusercontent.com/foerbsnavi/OBDex/main/data/generic.min.json" -o "$PATCH_ROOT/usr/share/revenant/automotive/obdex_generic.json" 2>/dev/null || true
+cat << 'WMAN_EOF' > "$PATCH_ROOT/etc/skel/Workshop-Manuals/README.txt"
+Revenant OS — Private Workshop Manuals Library (Bring Your Own Manual)
+======================================================================
+Place your legally owned Haynes, OEM, or workshop PDF/TXT/MD manuals here.
+Then inside revenant-agent, run:
+  /manual import ~/Workshop-Manuals/your-manual.pdf my-tag
+  /manual search "head bolt torque"
+  /manual list
+WMAN_EOF
 
 echo "[*] Running Clean-Room Privacy Sanitization Pass on SquashFS..."
 # Remove any leftover personal builder accounts, home directories, Wi-Fi creds, SSH keys, and histories
