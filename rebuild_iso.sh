@@ -3526,6 +3526,7 @@ for rev_dir in "$PATCH_ROOT/root/.revenant" "$PATCH_ROOT/home/"*/.revenant "$PAT
   fi
 done
 rm -f "$PATCH_ROOT/var/log/"*.log "$PATCH_ROOT/var/log/apt/"*.log 2>/dev/null || true
+rm -rf "$PATCH_ROOT/root/.npm" "$PATCH_ROOT/root/.cache" "$PATCH_ROOT/home/"*/.npm "$PATCH_ROOT/home/"*/.cache "$PATCH_ROOT/tmp/"* 2>/dev/null || true
 
 echo "[*] Writing GRUB bootloader configuration for ISO..."
 cat << 'EOF' > "$WORKSPACE_DIR/image/boot/grub/grub.cfg"
@@ -3553,7 +3554,7 @@ menuentry "Revenant OS 1.1 (Build 21.1) (Safe Graphics / Failsafe)" {
 EOF
 
 echo "[*] Packaging patched SquashFS (xz compression)..."
-mksquashfs "$PATCH_ROOT" "$WORKSPACE_DIR/image/live/filesystem.squashfs" -comp xz
+mksquashfs "$PATCH_ROOT" "$WORKSPACE_DIR/image/live/filesystem.squashfs" -comp xz -b 1M
 
 echo "[*] Building 1.1 Build 21.1 ISO with hybrid bootloader..."
 grub-mkrescue -o "$ISO_TARGET" "$WORKSPACE_DIR/image" --product-name="Revenant OS" --product-version="1.1 (Build 21.1)"
