@@ -3,7 +3,7 @@
   "version": "1.1.0",
   "build": "21.1",
   "display": "Revenant OS 1.1 (Build 21.1 - Master Mechanic & Diagnostic Suite)",
-  "channel": "beta",
+  "channel": "stable",
   "target_hardware": "Panasonic Toughbook CF-52 & Field Laptops",
   "release_date": "2026-12-15",
   "kernel": "6.1.0-50-amd64",
