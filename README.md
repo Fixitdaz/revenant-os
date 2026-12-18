@@ -92,7 +92,7 @@ Instead of relying on mandatory cloud subscriptions, external API keys, or accou
   sudo revenant-update
   ```
 - **Dual Release Channels**:
-  - **Stable Channel** (default): Tracks verified production releases (`main` — Build 21.1):
+  - **Stable Channel** (default): Tracks verified production releases (`main` — Build 21.2):
     ```bash
     sudo revenant-update --stable
     ```

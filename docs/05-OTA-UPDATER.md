@@ -83,10 +83,15 @@ Every time `revenant-update` is executed with an active internet connection, it 
 - Configures environment variables in `/etc/environment` (`OPENAI_API_BASE` and `OPENAI_API_KEY`).
 
 ### Tier 2.9: Offline Field Skills, DTC Databases & Workshop Manuals
-- Syncs all 8 offline field skill packs (`automotive-obd2`, `data-recovery-forensics`, `field-networking-rf`, `electronics-repair`, `linux-troubleshooting`, `pentest-commands`, `bash-defensive-patterns`, `planning-with-files`) into `/usr/share/revenant/skills/`.
+- Syncs all 9 offline field skill packs (`amateur-radio-ham`, `automotive-obd2`, `data-recovery-forensics`, `field-networking-rf`, `electronics-repair`, `linux-troubleshooting`, `pentest-commands`, `bash-defensive-patterns`, `planning-with-files`) into `/usr/share/revenant/skills/`.
 - Installs `poppler-utils` (`pdftotext`) for offline PDF manual extraction.
 - Downloads the open-source 28,220+ code SQLite DTC database (`Wal33D/dtc-database`) and `OBDex` CC0 generic JSON into `/usr/share/revenant/automotive/`.
 - Creates `~/Workshop-Manuals/` with quick-start instructions for private Haynes/OEM PDF indexing (`/manual import`).
+
+### Tier 2.95: Amateur Radio / Ham Field Operator Stack
+- Installs `libhamlib-utils` (`rigctl`), `rtl-sdr`, `direwolf`, `fldigi`, `wsjtx`, `gqrx-sdr`, `gpsd`, `gpsd-clients`, `chrony`, and `chirp`.
+- Adds non-root users to `dialout` and `plugdev` groups for plug-and-play USB CAT & SDR permissions.
+- Installs `/usr/local/bin/ham` launcher and initializes `~/Ham-Logs/` for ADIF 3.1.4 QSO logging (`/qso`).
 
 ### Tier 3: Universal Terminal AI & Desktop Control
 - Updates `/usr/local/bin/ai` for instant command-line prompting and `--mic` voice input queries. Running `ai` without arguments drops straight into the interactive Revenant Custom Agent.
