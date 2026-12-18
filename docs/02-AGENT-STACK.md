@@ -53,6 +53,7 @@ Revenant OS features a native, ultra-lightweight autonomous agent written in Pyt
   - `/mechanic` — Automotive OBD-II DTC, CAN bus, DVSA MOT, NHTSA & workshop manual specialist
   - `/electronics` — Circuit board diagnostics, multimeter/oscilloscope test points & microcontrollers
   - `/sysadmin` — Linux system recovery, networking, serial comms & disk forensics
+  - `/ham` (or `/radio`, or `ham` CLI) — Amateur Radio Field Operator (UK Ofcom / Region 1, `/solar`, `/grid`, `/dist`, `/band`, `/call`, `/qso` ADIF 3.1, `/rig`)
 
 - **Dual-Engine Switching (Local Offline vs. On-Demand Cloud)**:
   - `/local` — Runs 100% offline via local `llama-server` (`127.0.0.1:8080`) and cleanly shuts down OmniRoute to reclaim RAM.
@@ -81,6 +82,7 @@ Revenant OS features a native, ultra-lightweight autonomous agent written in Pyt
   - `/skills`, `/skill <name>` — List or load offline field skill packs from `/usr/share/revenant/skills/`.
   - `/remember <fact>`, `/recall <query>` — Save and query persistent OpenViking memory.
   - See [**07: Master Mechanic & Diagnostic Suite**](./07-MASTER-MECHANIC-SUITE.md) for `/dtc`, `/vin`, `/recalls`, `/mot`, `/manual`, and `/charm`.
+  - See [**08: Amateur Radio / Ham Field Operator Suite**](./08-AMATEUR-RADIO-SUITE.md) for `/ham`, `/solar`, `/grid`, `/dist`, `/band`, `/call`, `/qso`, and `/rig`.
 
 - **How to Launch**:
   ```bash

@@ -1,11 +1,11 @@
 {
   "os_name": "Revenant OS",
   "version": "1.1.0",
-  "build": "21.1",
-  "display": "Revenant OS 1.1 (Build 21.1 - Master Mechanic & Diagnostic Suite)",
-  "channel": "stable",
+  "build": "21.2",
+  "display": "Revenant OS 1.1 (Build 21.2 - Amateur Radio & Field Commander Suite)",
+  "channel": "beta",
   "target_hardware": "Panasonic Toughbook CF-52 & Field Laptops",
-  "release_date": "2026-12-15",
+  "release_date": "2026-12-18",
   "kernel": "6.1.0-50-amd64",
   "local_inference": {
     "engine": "llama-server",
@@ -18,7 +18,8 @@
     "specialized_personas": [
       "mechanic",
       "electronics",
-      "sysadmin"
+      "sysadmin",
+      "ham"
     ],
     "agent_reach": "active",
     "whisper_stt": "whisper.cpp-tiny.en",

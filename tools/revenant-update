@@ -723,7 +723,7 @@ cat << 'AGENT_EOF' > /usr/local/bin/revenant-agent
 # Engines: Local (Qwen 2.5 Coder 3B) & OmniRoute/Cloud API (/cloud, /local)
 # Hardware: Toughbook CF-52 Mic Boost, Whisper STT, Piper TTS & Telemetry
 # ==============================================================================
-import sys, os, json, re, urllib.request, urllib.error, urllib.parse, html, sqlite3, subprocess, glob, time, signal, atexit, shutil, select
+import sys, os, json, re, math, urllib.request, urllib.error, urllib.parse, html, sqlite3, xml.etree.ElementTree as ET, subprocess, glob, time, signal, atexit, shutil, select
 
 try:
     import termios, tty
@@ -807,6 +807,22 @@ You can perform administrative recovery using:
 - [WRITE: filepath | content] to patch system configurations
 - [FETCH: https://url] to fetch manpages or advisories when in Cloud mode
 Provide exact, reliable terminal commands and concise technical explanations."""
+    },
+    "ham": {
+        "name": "Amateur Radio Field Operator",
+        "color": CYAN,
+        "prompt": """You are the Revenant OS Amateur Radio (Ham) Field Operator Assistant on a Panasonic Toughbook.
+You default to UK Ofcom / ITU Region 1 band plans while supporting global amateur radio operations (POTA, SOTA, Field Day, RAYNET, HF SSB/CW, FT8/FT4/JS8Call, APRS, SDR, and CAT rig control via hamlib).
+You can use:
+- [EXEC: bash_command] to run ham tools (rigctl, rtl_test, direwolf, chronyc, gpspipe)
+- [READ: filepath] to inspect ADIF logs, rig configs, or skills
+- [WRITE: filepath | content] to write configs or field notes
+- [SOLAR: now] to fetch live HF propagation & solar indices (SFI, A/K index)
+- [GRID: IO91 FN31] to calculate Maidenhead distance & short/long-path bearings
+- [BAND: 20m] to get UK Region 1 band limits & dipole/vertical antenna cut lengths
+- [CALL: G0XYZ] to look up callsign DXCC country/region
+- [FETCH: https://url] to fetch propagation or radio docs in Cloud mode
+Provide accurate, practical RF, antenna, and operating guidance."""
     }
 }
 
@@ -822,6 +838,7 @@ OBDEX_JSON_PATH = "/usr/share/revenant/automotive/obdex_generic.json"
 MANUALS_DB_PATH = os.path.join(CONFIG_DIR, "manuals.db")
 DVSA_CONF_PATH = os.path.join(CONFIG_DIR, "dvsa_mot.json")
 CHARM_CONF_PATH = os.path.join(CONFIG_DIR, "charm.conf")
+HAM_LOGS_DIR = os.path.expanduser("~/Ham-Logs")
 PID_FILE = "/tmp/revenant_agent.pid"
 
 ANSI_ESCAPE_RE = re.compile(
@@ -1678,6 +1695,227 @@ def save_charm_config(conf):
     with open(CHARM_CONF_PATH, 'w') as f:
         json.dump(conf, f, indent=2)
 
+# --- Amateur Radio / Ham Field Operator Utilities (Build 21.2) ---
+HAM_BANDS_R1 = {
+    "160m": ("1.810 - 2.000 MHz", 1.840, "FT8: 1.840 | CW: 1.832 | SSB: 1.860"),
+    "80m":  ("3.500 - 3.800 MHz", 3.650, "FT8: 3.573 | JS8: 3.578 | CW: 3.560 | SSB: 3.760"),
+    "60m":  ("5.2585 - 5.4065 MHz (UK)", 5.357, "FT8: 5.357 | USB: 5.3985"),
+    "40m":  ("7.000 - 7.200 MHz", 7.100, "FT8: 7.074 | FT4: 7.0475 | JS8: 7.078 | QRP CW: 7.030 | SSB: 7.090/7.160"),
+    "30m":  ("10.100 - 10.150 MHz", 10.136, "FT8: 10.136 | JS8: 10.130 | WSPR: 10.1387 (CW/Data only)"),
+    "20m":  ("14.000 - 14.350 MHz", 14.175, "FT8: 14.074 | FT4: 14.080 | JS8: 14.078 | PSK31: 14.070 | SSB: 14.285"),
+    "17m":  ("18.068 - 18.168 MHz", 18.100, "FT8: 18.100 | JS8: 18.104 | SSB: 18.130"),
+    "15m":  ("21.000 - 21.450 MHz", 21.200, "FT8: 21.074 | JS8: 21.078 | SSB: 21.285"),
+    "12m":  ("24.890 - 24.990 MHz", 24.915, "FT8: 24.915 | SSB: 24.950"),
+    "10m":  ("28.000 - 29.700 MHz", 28.400, "FT8: 28.074 | JS8: 28.078 | SSB: 28.400 | FM: 29.600"),
+    "6m":   ("50.000 - 52.000 MHz", 50.313, "FT8: 50.313 | SSB: 50.150 | FM: 51.510"),
+    "4m":   ("70.000 - 70.500 MHz (UK)", 70.200, "FT8: 70.154 | SSB: 70.200 | FM: 70.450"),
+    "2m":   ("144.000 - 146.000 MHz", 145.000, "FT8: 144.174 | SSB: 144.300 | APRS: 144.800 | FM: 145.500"),
+    "70cm": ("430.000 - 440.000 MHz", 433.500, "FT8: 432.174 | SSB: 432.200 | APRS: 432.500 | FM: 433.500"),
+}
+
+DXCC_PREFIXES = [
+    ("2E", "England (Intermediate)"), ("2W", "Wales (Intermediate)"), ("2M", "Scotland (Intermediate)"),
+    ("2I", "Northern Ireland (Intermediate)"), ("GM", "Scotland"), ("GW", "Wales"),
+    ("GI", "Northern Ireland"), ("GD", "Isle of Man"), ("GJ", "Jersey"), ("GU", "Guernsey"),
+    ("MM", "Scotland (Foundation/Full)"), ("MW", "Wales (Foundation/Full)"), ("MI", "Northern Ireland"),
+    ("EI", "Ireland"), ("DL", "Germany"), ("DA", "Germany"), ("F", "France"), ("PA", "Netherlands"),
+    ("ON", "Belgium"), ("EA", "Spain"), ("I", "Italy"), ("HB9", "Switzerland"), ("OE", "Austria"),
+    ("SM", "Sweden"), ("LA", "Norway"), ("OZ", "Denmark"), ("OH", "Finland"), ("SP", "Poland"),
+    ("OK", "Czech Republic"), ("VK", "Australia"), ("ZL", "New Zealand"), ("VE", "Canada"),
+    ("VA", "Canada"), ("JA", "Japan"), ("JH", "Japan"), ("JR", "Japan"),
+    ("G", "England (UK)"), ("M", "England (UK)"), ("W", "United States"), ("K", "United States"),
+    ("N", "United States"), ("AA", "United States"),
+]
+
+def ham_solar_report():
+    """Fetch live HF propagation and solar weather from HamQSL XML."""
+    url = "https://www.hamqsl.com/solarxml.php"
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "RevenantOS-Ham/21.2"})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            xml_bytes = resp.read(100_000)
+        root = ET.fromstring(xml_bytes)
+        sd = root.find("solardata")
+        if sd is None:
+            return "Could not parse HamQSL solar XML."
+        def g(tag):
+            el = sd.find(tag)
+            return el.text.strip() if el is not None and el.text else "N/A"
+        lines = [
+            f"Solar Report (Updated: {g('updated')}):",
+            f"  SFI: {g('solarflux')} | Sunspots: {g('sunspots')} | A-Index: {g('aindex')} | K-Index: {g('kindex')}",
+            f"  X-Ray: {g('xray')} | Geomag: {g('geomagfield')} | Noise: {g('signalnoise')}",
+            "  HF Band Conditions:"
+        ]
+        calc = sd.find("calculatedconditions")
+        if calc is not None:
+            for band in calc.findall("band"):
+                bname = band.attrib.get("name", "?")
+                btime = band.attrib.get("time", "?")
+                cond = (band.text or "?").strip()
+                lines.append(f"    - {bname} ({btime}): {cond}")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"Solar propagation fetch error (requires internet): {e}"
+
+def maidenhead_to_latlon(grid):
+    """Convert 4, 6, or 8-char Maidenhead grid locator to (lat, lon)."""
+    g = re.sub(r'[^A-Za-z0-9]', '', grid.strip()).upper()
+    if len(g) < 4 or not ('A' <= g[0] <= 'R' and 'A' <= g[1] <= 'R' and g[2].isdigit() and g[3].isdigit()):
+        raise ValueError(f"Invalid Maidenhead grid locator: {grid}")
+    lon = (ord(g[0]) - ord('A')) * 20.0 - 180.0 + int(g[2]) * 2.0
+    lat = (ord(g[1]) - ord('A')) * 10.0 - 90.0 + int(g[3]) * 1.0
+    lon_step, lat_step = 2.0, 1.0
+    if len(g) >= 6 and 'A' <= g[4] <= 'X' and 'A' <= g[5] <= 'X':
+        lon_step, lat_step = 2.0 / 24.0, 1.0 / 24.0
+        lon += (ord(g[4]) - ord('A')) * lon_step
+        lat += (ord(g[5]) - ord('A')) * lat_step
+    if len(g) >= 8 and g[6].isdigit() and g[7].isdigit():
+        lon_step /= 10.0
+        lat_step /= 10.0
+        lon += int(g[6]) * lon_step
+        lat += int(g[7]) * lat_step
+    return lat + lat_step / 2.0, lon + lon_step / 2.0
+
+def ham_grid_distance(grid1, grid2=None):
+    """Calculate lat/lon, great-circle distance (km/mi), and beam azimuth between Maidenhead grids."""
+    try:
+        lat1, lon1 = maidenhead_to_latlon(grid1)
+    except ValueError as e:
+        return str(e)
+    if not grid2:
+        return f"Grid {grid1.upper()} -> Lat: {lat1:.4f}°, Lon: {lon1:.4f}°"
+    try:
+        lat2, lon2 = maidenhead_to_latlon(grid2)
+    except ValueError as e:
+        return str(e)
+    r_km = 6371.0
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    dphi = math.radians(lat2 - lat1)
+    dlmb = math.radians(lon2 - lon1)
+    a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlmb / 2) ** 2
+    km = r_km * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+    miles = km * 0.621371
+    y = math.sin(dlmb) * math.cos(phi2)
+    x = math.cos(phi1) * math.sin(phi2) - math.sin(phi1) * math.cos(phi2) * math.cos(dlmb)
+    sp_brg = (math.degrees(math.atan2(y, x)) + 360.0) % 360.0
+    lp_brg = (sp_brg + 180.0) % 360.0
+    return (
+        f"Path {grid1.upper()} ({lat1:.2f}, {lon1:.2f}) -> {grid2.upper()} ({lat2:.2f}, {lon2:.2f}):\n"
+        f"  Distance: {km:.1f} km ({miles:.1f} mi)\n"
+        f"  Short-Path Azimuth: {sp_brg:.1f}° | Long-Path Azimuth: {lp_brg:.1f}°"
+    )
+
+def ham_band_calc(query):
+    """Offline UK Ofcom/Region 1 band plan lookup & dipole/vertical antenna cut calculator."""
+    q = query.strip().lower()
+    if not q:
+        return "Usage: /band <band_or_MHz> (e.g. /band 20m, /band 2m, /band 7.100)"
+    notes = ""
+    alloc = ""
+    freq_mhz = None
+    if q in HAM_BANDS_R1:
+        alloc, freq_mhz, notes = HAM_BANDS_R1[q]
+    else:
+        try:
+            freq_mhz = float(q.replace("mhz", "").strip())
+        except ValueError:
+            return f"Unknown band or frequency '{query}'. Try 160m..70cm or a MHz value like 14.074."
+    if freq_mhz <= 0:
+        return "Frequency must be positive."
+    wl_m = 299.792458 / freq_mhz
+    dipole_m = 142.5 / freq_mhz
+    leg_m = dipole_m / 2.0
+    vert_m = 71.25 / freq_mhz
+    lines = [f"Frequency: {freq_mhz:.4f} MHz (Wavelength: {wl_m:.2f} m)"]
+    if alloc:
+        lines.append(f"  UK/Region 1 Allocation: {alloc}")
+        lines.append(f"  Key Calling Freqs: {notes}")
+    lines.append(f"  1/2-Wave Dipole Total: {dipole_m:.2f} m ({dipole_m*3.28084:.2f} ft) | Each Leg: {leg_m:.2f} m ({leg_m*3.28084:.2f} ft)")
+    lines.append(f"  1/4-Wave Vertical / Radial: {vert_m:.2f} m ({vert_m*3.28084:.2f} ft)")
+    return "\n".join(lines)
+
+def ham_callsign_lookup(callsign, allow_online=True):
+    """Resolve callsign DXCC country/region offline, with optional online lookup."""
+    clean = re.sub(r'[^A-Z0-9/]', '', callsign.strip().upper())
+    if not clean:
+        return "Usage: /call <CALLSIGN>"
+    base = sorted(clean.split('/'), key=len, reverse=True)[0]
+    dxcc = "Unknown / Custom Prefix"
+    for pref, country in DXCC_PREFIXES:
+        if base.startswith(pref):
+            dxcc = country
+            break
+    lines = [f"Callsign: {clean} | Offline DXCC Prefix Match: {dxcc}"]
+    if allow_online:
+        try:
+            req = urllib.request.Request(f"https://callook.info/{urllib.parse.quote(base)}/json", headers={"User-Agent": "RevenantOS-Ham/21.2"})
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            if data.get("status") == "VALID":
+                loc = data.get("location") or {}
+                lines.append(f"  Online Lookup: {data.get('name', '')} | Class: {(data.get('current') or {}).get('operClass', '')} | Grid: {loc.get('gridsquare', '')} | QTH: {loc.get('line2', '')}")
+        except Exception:
+            pass
+    return "\n".join(lines)
+
+def ham_log_qso(args_str, log_dir=HAM_LOGS_DIR):
+    """Log a QSO to standard ADIF 3.1 (.adi) file or list recent logged QSOs."""
+    os.makedirs(log_dir, exist_ok=True)
+    adi_path = os.path.join(log_dir, "revenant_field_log.adi")
+    s = args_str.strip()
+    if not s or s.lower() == "list":
+        if not os.path.isfile(adi_path):
+            return f"No QSOs logged yet. Log one with: /qso <CALL> <FREQ_MHz> <MODE> [RST] [NOTES]"
+        with open(adi_path, 'r', encoding='utf-8', errors='ignore') as f:
+            records = [r.strip() for r in f.read().split("<EOR>") if "<CALL:" in r]
+        if not records:
+            return "ADIF log file exists but contains 0 QSOs."
+        return f"Last {min(10, len(records))} QSO(s) in {adi_path}:\n" + "\n".join(f"  {r}" for r in records[-10:])
+    parts = s.split(None, 4)
+    if len(parts) < 3:
+        return "Usage: /qso <CALL> <FREQ_MHz> <MODE> [RST] [NOTES] (e.g. /qso G0XYZ 14.074 FT8 -10 POTA GB-0123)"
+    call = parts[0].upper()
+    freq = parts[1]
+    mode = parts[2].upper()
+    rst = parts[3] if len(parts) >= 4 else ("599" if mode in ("CW", "FT8", "FT4", "JS8", "PSK31") else "59")
+    notes = parts[4] if len(parts) >= 5 else ""
+    qso_date = time.strftime("%Y%m%d", time.gmtime())
+    time_on = time.strftime("%H%M%S", time.gmtime())
+    def adif_f(tag, val):
+        return f"<{tag}:{len(val)}>{val}"
+    rec = (
+        f"{adif_f('CALL', call)} {adif_f('QSO_DATE', qso_date)} {adif_f('TIME_ON', time_on)} "
+        f"{adif_f('FREQ', freq)} {adif_f('MODE', mode)} {adif_f('RST_SENT', rst)} {adif_f('RST_RCVD', rst)}"
+    )
+    if notes:
+        rec += f" {adif_f('COMMENT', notes)}"
+    rec += " <EOR>\n"
+    write_header = not os.path.isfile(adi_path) or os.path.getsize(adi_path) == 0
+    with open(adi_path, 'a', encoding='utf-8') as f:
+        if write_header:
+            f.write("Revenant OS Portable Field Log\n<ADIF_VER:5>3.1.4\n<PROGRAMID:11>Revenant-OS\n<EOH>\n")
+        f.write(rec)
+    return f"Logged QSO to {adi_path}:\n  {rec.strip()}"
+
+def ham_rig_sweep():
+    """Inspect attached USB CAT interfaces, RTL-SDR dongles, Hamlib, and FT8 clock sync."""
+    cmds = [
+        ("Serial / CAT Interfaces", "ls -l /dev/ttyUSB* /dev/ttyACM* /dev/rfcomm* 2>/dev/null || echo 'No USB serial/CAT devices found'"),
+        ("USB Radio / SDR Devices", "lsusb 2>/dev/null | grep -iE 'rtl|2832|sdr|ftdi|cp210|ch34|prolific|icom|yaesu|kenwood|digirig|c-media' || echo 'No matched radio USB IDs'"),
+        ("Hamlib (rigctl)", "rigctl --version 2>/dev/null || echo 'rigctl not installed (run sudo revenant-update)'"),
+        ("Clock Sync (FT8)", "chronyc tracking 2>/dev/null | head -n 6 || timedatectl status 2>/dev/null | head -n 6 || true"),
+    ]
+    out = []
+    for title, cmd in cmds:
+        try:
+            res = subprocess.check_output(cmd, shell=True, stderr=subprocess.DEVNULL, text=True, timeout=5).strip()
+            if res:
+                out.append(f"=== {title} ===\n{res}")
+        except Exception:
+            pass
+    return "\n\n".join(out)
+
 def expand_file_mentions(text):
     """Expand @/path, @~/path, or @./path tokens into attached file contents."""
     matches = re.findall(r'(?:^|\s)@((?:/|~/|\./)[^\s]+)', text)
@@ -1806,6 +2044,25 @@ def execute_tool(action_type, payload):
         q = payload.strip()
         print(f"{CYAN}[Searching Workshop Manuals: {sanitize_display(q)}]{RESET}")
         return search_workshop_manuals(q)
+
+    elif action_type == "SOLAR":
+        print(f"{CYAN}[Fetching Live Solar & HF Propagation Report...]{RESET}")
+        return ham_solar_report()
+
+    elif action_type == "GRID":
+        parts = payload.strip().split()
+        g1 = parts[0] if parts else ""
+        g2 = parts[1] if len(parts) > 1 else None
+        print(f"{CYAN}[Calculating Maidenhead Grid Path: {sanitize_display(payload)}]{RESET}")
+        return ham_grid_distance(g1, g2)
+
+    elif action_type == "BAND":
+        print(f"{CYAN}[Calculating Band & Antenna Specs: {sanitize_display(payload)}]{RESET}")
+        return ham_band_calc(payload)
+
+    elif action_type == "CALL":
+        print(f"{CYAN}[Looking up Callsign: {sanitize_display(payload)}]{RESET}")
+        return ham_callsign_lookup(payload)
 
     return "Unknown tool action."
 
@@ -2026,12 +2283,13 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
     ]
 
     slash_commands = [
-        '/mechanic', '/electronics', '/sysadmin', '/general',
+        '/mechanic', '/electronics', '/sysadmin', '/ham', '/radio', '/general',
         '/kamikaze', '/kamikaze on', '/kamikaze off', '/yolo', '/auto',
         '/handsfree', '/handsfree on', '/handsfree off',
         '/dtc', '/vin', '/recalls', '/tsb', '/mot', '/mot setup',
         '/manual import', '/manual search', '/manual list', '/manual delete',
         '/charm', '/charm config', '/charm fetch',
+        '/solar', '/grid', '/dist', '/band', '/call', '/qso', '/qso list', '/rig',
         '/cloud', '/cloud start', '/cloud stop', '/cloud free', '/cloud models', '/cloud model', '/cloud config', '/local',
         '/remember', '/recall', '/compact', '/save', '/load', '/sessions',
         '/skills', '/skill', '/fetch',
@@ -2147,6 +2405,12 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             print(f"\n{GREEN}[✓] Switched to Field Linux Systems Administrator mode.{RESET}")
             print(f"{DIM}System recovery, network analysis, disk repair & serial comms loaded.{RESET}\n")
             continue
+        elif cmd_lower in ('/ham', 'ham', '/radio', 'radio'):
+            current_mode = "ham"
+            history[0] = {"role": "system", "content": PERSONAS["ham"]["prompt"]}
+            print(f"\n{CYAN}[✓] Switched to Amateur Radio Field Operator mode (UK Ofcom / Region 1).{RESET}")
+            print(f"{DIM}Commands: /solar | /grid | /dist | /band | /call | /qso | /rig loaded.{RESET}\n")
+            continue
         elif cmd_lower in ('/general', 'general', '/coder', 'coder', '/ai', 'ai'):
             current_mode = "general"
             history[0] = {"role": "system", "content": PERSONAS["general"]["prompt"]}
@@ -2159,7 +2423,7 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
                 history[0] = {"role": "system", "content": PERSONAS[target]["prompt"]}
                 print(f"\n{PERSONAS[target]['color']}[✓] Switched to {PERSONAS[target]['name']} mode.{RESET}\n")
             else:
-                print(f"{RED}[!] Unknown mode: {target}. Available: general, mechanic, electronics, sysadmin{RESET}\n")
+                print(f"{RED}[!] Unknown mode: {target}. Available: general, mechanic, electronics, sysadmin, ham{RESET}\n")
             continue
 
         # Kamikaze / Autonomous execution mode (supports with or without slash)
@@ -2517,6 +2781,44 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
                 print(f"  Official P2P Archive Peer: {DIM}charm.li:17471{RESET}")
                 print(f"  Commands: {BOLD}/charm config <http://local-nas-or-mirror>{RESET} | {BOLD}/charm fetch <path_or_url>{RESET}\n")
             continue
+        elif cmd_lower == '/solar':
+            res = ham_solar_report()
+            print(f"\n{CYAN}{BOLD}{res}{RESET}\n")
+            history.append({"role": "user", "content": f"[Live Solar & HF Propagation Report]\n{res}"})
+            continue
+        elif cmd_lower.startswith('/grid') or cmd_lower.startswith('/dist'):
+            parts = user_input.split()[1:]
+            if not parts:
+                print(f"{YELLOW}Usage: /grid <locator> [locator2] or /dist <grid1> <grid2> (e.g. /dist IO91 FN31){RESET}\n")
+                continue
+            res = ham_grid_distance(parts[0], parts[1] if len(parts) > 1 else None)
+            print(f"\n{CYAN}{BOLD}{res}{RESET}\n")
+            history.append({"role": "user", "content": res})
+            continue
+        elif cmd_lower.startswith('/band'):
+            q = user_input[5:].strip()
+            res = ham_band_calc(q)
+            print(f"\n{CYAN}{BOLD}{res}{RESET}\n")
+            if "Usage:" not in res:
+                history.append({"role": "user", "content": res})
+            continue
+        elif cmd_lower.startswith('/call'):
+            cs = user_input[5:].strip()
+            res = ham_callsign_lookup(cs)
+            print(f"\n{CYAN}{BOLD}{res}{RESET}\n")
+            if "Usage:" not in res:
+                history.append({"role": "user", "content": res})
+            continue
+        elif cmd_lower.startswith('/qso'):
+            args_str = user_input[4:].strip()
+            res = ham_log_qso(args_str)
+            print(f"\n{GREEN}{BOLD}{res}{RESET}\n")
+            continue
+        elif cmd_lower == '/rig':
+            res = ham_rig_sweep()
+            print(f"\n{CYAN}{BOLD}Ham CAT / SDR & Clock Sync Sweep:{RESET}\n{res}\n")
+            history.append({"role": "user", "content": f"[Ham CAT / SDR & Clock Sync Sweep]\n{res}"})
+            continue
         elif cmd_lower == '/clear':
             history = [{"role": "system", "content": PERSONAS[current_mode]["prompt"]}]
             print(f"{GREEN}[✓] Conversation context reset.{RESET}\n")
@@ -2536,6 +2838,7 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             print(f"  {BOLD}/mechanic{RESET}        Switch to Automotive OBD-II DTC & CAN Bus mode")
             print(f"  {BOLD}/electronics{RESET}     Switch to Circuit Board, Multimeter & Microcontroller mode")
             print(f"  {BOLD}/sysadmin{RESET}        Switch to Linux Recovery, Network & Serial Comms mode")
+            print(f"  {BOLD}/ham | /radio{RESET}    Switch to Amateur Radio Field Operator mode (Ofcom R1)")
             print(f"  {BOLD}/general{RESET}         Switch to General Computing & Scripting mode")
             print(f"  {BOLD}/kamikaze [on/off]{RESET} Toggle autonomous auto-execution (with safety guardrail)")
             print(f"  {BOLD}/handsfree [on/off]{RESET} Toggle hands-free workshop voice loop (STT + TTS)")
@@ -2553,6 +2856,10 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             print(f"  {BOLD}/mot <reg | setup>{RESET} Query UK DVSA MOT History API")
             print(f"  {BOLD}/manual <cmd>{RESET}      Import/search your own Haynes/OEM PDFs offline")
             print(f"  {BOLD}/charm [cfg|fetch]{RESET} Connect to Operation CHARM or self-hosted mirror")
+            print(f"  {BOLD}/solar | /rig{RESET}     Live HF propagation report / CAT, SDR & clock sweep")
+            print(f"  {BOLD}/grid | /dist{RESET}     Maidenhead grid coords, km/mi distance & beam headings")
+            print(f"  {BOLD}/band | /call{RESET}     Band plan & antenna cut calc / Callsign DXCC lookup")
+            print(f"  {BOLD}/qso <call> ...{RESET}   Log portable QSOs to ADIF 3.1 (~/Ham-Logs/)")
             print(f"  {BOLD}/compact{RESET}          Summarize older turns to save local 4K context")
             print(f"  {BOLD}/save | /load | /sessions{RESET} Save and resume named troubleshooting sessions")
             print(f"  {BOLD}/fetch <url>{RESET}      Fetch a web page or datasheet into context")
@@ -2594,7 +2901,7 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             # Autonomous multi-step tool chaining loop (up to 10 rounds)
             current_resp = response
             for round_num in range(10):
-                tool_matches = re.findall(r'\[(EXEC|READ|WRITE|FETCH|DTC|MANUAL):\s*(.*?)\]', current_resp, re.DOTALL)
+                tool_matches = re.findall(r'\[(EXEC|READ|WRITE|FETCH|DTC|MANUAL|SOLAR|GRID|BAND|CALL):\s*(.*?)\]', current_resp, re.DOTALL)
                 if not tool_matches:
                     break
                 for action_type, payload in tool_matches:
@@ -2608,7 +2915,7 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
                 history.append({"role": "assistant", "content": followup})
                 current_resp = followup
                 # If this is the concluding response with no more tool calls, speak final report!
-                if not re.search(r'\[(EXEC|READ|WRITE|FETCH|DTC|MANUAL):\s*(.*?)\]', followup):
+                if not re.search(r'\[(EXEC|READ|WRITE|FETCH|DTC|MANUAL|SOLAR|GRID|BAND|CALL):\s*(.*?)\]', followup):
                     speak_text(followup)
 
             print()
@@ -2693,6 +3000,12 @@ exec /usr/local/bin/revenant-agent --mode sysadmin "$@"
 WRAP_SYS
 chmod +x /usr/local/bin/ai-sysadmin
 
+cat << 'WRAP_HAM' > /usr/local/bin/ham
+#!/usr/bin/env bash
+exec /usr/local/bin/revenant-agent --mode ham "$@"
+WRAP_HAM
+chmod +x /usr/local/bin/ham
+
 # Keep persona prompt files in /usr/share/revenant/prompts
 mkdir -p /usr/share/revenant/prompts
 cat << 'PROMPT_MECHANIC_GLOBAL_EOF' > /usr/share/revenant/prompts/mechanic.md
@@ -2757,7 +3070,7 @@ mkdir -p /usr/share/revenant/skills
 if [ -d "$SCRIPT_DIR/skills" ]; then
   cp -a "$SCRIPT_DIR/skills/"* /usr/share/revenant/skills/ 2>/dev/null || true
 fi
-for sk in bash-defensive-patterns electronics-repair linux-troubleshooting pentest-commands planning-with-files automotive-obd2 data-recovery-forensics field-networking-rf; do
+for sk in bash-defensive-patterns electronics-repair linux-troubleshooting pentest-commands planning-with-files automotive-obd2 data-recovery-forensics field-networking-rf amateur-radio-ham; do
   mkdir -p "/usr/share/revenant/skills/$sk"
   if [ ! -f "/usr/share/revenant/skills/$sk/SKILL.md" ] || [ "$FORCE" = true ]; then
     curl -fsSL --connect-timeout 5 "$RAW_BASE/skills/$sk/SKILL.md" -o "/usr/share/revenant/skills/$sk/SKILL.md" 2>/dev/null || \
@@ -2800,7 +3113,35 @@ WMAN_EOF
   fi
 done
 echo -e "${GREEN}[✓] Offline DTC databases and ~/Workshop-Manuals directory ready.${RESET}"
-echo -e "${GREEN}[✓] Unified Revenant Field Agent (Mechanic, Electronics, Sysadmin & OpenViking Memory) configured.${RESET}"
+
+# TIER 2.95: Amateur Radio / Ham Field Operator Stack
+echo -e "${CYAN}[*] Installing Amateur Radio field utilities (Hamlib, RTL-SDR, Direwolf, Fldigi, WSJT-X, Chrony/GPS)...${RESET}"
+apt-get install -y --no-install-recommends \
+  libhamlib-utils rtl-sdr direwolf fldigi wsjtx gqrx-sdr gpsd gpsd-clients chrony chirp >/dev/null 2>&1 || true
+for u_home in /root /home/*; do
+  if [ -d "$u_home" ]; then
+    hdir="$u_home/Ham-Logs"
+    mkdir -p "$hdir"
+    if [ ! -f "$hdir/README.txt" ]; then
+      cat << 'HAM_EOF' > "$hdir/README.txt"
+Revenant OS — Amateur Radio ADIF 3.1 Field Logs
+=================================================
+Portable QSOs logged via `revenant-agent` (/qso) are saved here in:
+  revenant_field_log.adi
+
+Import directly into QRZ.com, LoTW, POTA, or SOTA!
+HAM_EOF
+    fi
+    if [ "$u_home" != "/root" ]; then
+      u_name=$(basename "$u_home")
+      usermod -aG dialout,plugdev "$u_name" 2>/dev/null || true
+      u_owner=$(stat -c '%u:%g' "$u_home" 2>/dev/null || echo "1000:1000")
+      chown -R "$u_owner" "$hdir" 2>/dev/null || true
+    fi
+  fi
+done
+echo -e "${GREEN}[✓] Amateur Radio Field Operator Stack & ~/Ham-Logs ready.${RESET}"
+echo -e "${GREEN}[✓] Unified Revenant Field Agent (Mechanic, Electronics, Sysadmin, Ham & OpenViking Memory) configured.${RESET}"
 
 # TIER 3: Universal 'ai' Command (Offline Local Integration)
 echo ""
