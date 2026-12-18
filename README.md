@@ -14,7 +14,7 @@
 > **Sovereign, Local-First Agentic AI Linux Operating System for Panasonic Toughbooks & Field Laptops**
 
 [![SourceForge Rising Star](https://img.shields.io/badge/SourceForge-Rising_Star_Award_Winner-gold?style=for-the-badge&logo=sourceforge)](https://sourceforge.net/projects/revenant-os/)
-[![Build Status](https://img.shields.io/badge/build-1.1_Build_21.1_Stable-00f0ff?style=for-the-badge&logo=linux)](https://github.com/Fixitdaz/revenant-os/releases)
+[![Build Status](https://img.shields.io/badge/build-1.1_Build_21.2_Stable-00f0ff?style=for-the-badge&logo=linux)](https://github.com/Fixitdaz/revenant-os/releases)
 [![Download ISO](https://img.shields.io/badge/SourceForge-Download_Full_ISO_(2.85GB)-orange?style=for-the-badge&logo=sourceforge)](https://sourceforge.net/projects/revenant-os/files/latest/download)
 [![Target](https://img.shields.io/badge/Hardware-Panasonic_Toughbook_CF--52-ff007f?style=for-the-badge&logo=panasonic)](https://github.com/Fixitdaz/revenant-os)
 [![Base](https://img.shields.io/badge/Kernel-Linux_6.1_Debian_Bookworm-purple?style=for-the-badge&logo=debian)](https://github.com/Fixitdaz/revenant-os)
@@ -23,10 +23,11 @@
 [![Release Channels](https://img.shields.io/badge/Channels-Stable_&_Beta-blue?style=for-the-badge)](https://github.com/Fixitdaz/revenant-os)
 
 > [!IMPORTANT]
-> **Revenant OS 1.1 (Build 21.1) Stable Release — Master Mechanic & Field Commander Edition**  
-> Revenant OS 1.1 (Build 21.1) is now promoted to the official **Stable (`main`)** release! Existing Build 18.3 ISO installs upgrade directly over-the-air via `sudo revenant-update`:
-> - **Multi-Persona Field Agent (`revenant-agent`)**: Switch between `/general`, `/mechanic`, `/electronics`, and `/sysadmin`, powered by local offline `Qwen2.5-Coder-3B` (`/local`) or on-demand `OmniRoute` free-tier cloud routing (`/cloud`).
-> - **Field Commander UX**: Live bottom telemetry HUD, Fish-style predictive text, standard clipboard shortcuts (`Ctrl+C/V/X/Z`, `Ctrl+Q` exit), `/kamikaze` autonomous execution with destructive-command `YES` guardrails & ANSI prompt sanitization, `/handsfree` workshop voice loop, `/hw` & `/diag` hardware/serial sweep, `/compact` & `/save`/`/load` sessions, `@/path/to/file` tagging, and 8 offline field skill packs (`/skills`).
+> **Revenant OS 1.1 (Build 21.2) Stable Release — Amateur Radio, Master Mechanic & Field Commander Edition**  
+> Revenant OS 1.1 (Build 21.2) is the official **Stable (`main`)** release! Existing ISO installs upgrade directly over-the-air via `sudo revenant-update`:
+> - **Multi-Persona Field Agent (`revenant-agent`)**: Switch between `/general`, `/mechanic`, `/electronics`, `/sysadmin`, and `/ham` (`ham` CLI), powered by local offline `Qwen2.5-Coder-3B` (`/local`) or on-demand `OmniRoute` free-tier cloud routing (`/cloud`).
+> - **Amateur Radio / Ham Field Operator Suite**: `/solar` (live NOAA/HamQSL HF propagation), `/grid` & `/dist` (offline Maidenhead distance & beam bearings), `/band` (UK Ofcom / Region 1 band plans & dipole/vertical cut calculator), `/call` (DXCC lookup), `/qso` (ADIF 3.1.4 logger in `~/Ham-Logs/`), `/rig` (CAT/SDR/clock sweep), plus `wsjtx`, `fldigi`, `direwolf`, `rtl-sdr`, `gqrx-sdr`, `hamlib`, `chirp`, `gpsd`, and `chrony`. See [**08: Amateur Radio Suite**](./docs/08-AMATEUR-RADIO-SUITE.md).
+> - **Field Commander UX**: Live bottom telemetry HUD, Fish-style predictive text, standard clipboard shortcuts (`Ctrl+C/V/X/Z`, `Ctrl+Q` exit), `/kamikaze` autonomous execution with destructive-command `YES` guardrails & ANSI prompt sanitization, `/handsfree` workshop voice loop, `/hw` & `/diag` hardware/serial sweep, `/compact` & `/save`/`/load` sessions, `@/path/to/file` tagging, and 9 offline field skill packs (`/skills`).
 > - **Master Mechanic & Diagnostic Suite**: Offline **28,220+ OBD-II/OEM DTC database** (`/dtc`), **UK DVSA MOT History API** (`/mot`), **NHTSA VIN & Recalls** (`/vin`, `/recalls`), private **Bring-Your-Own-Manual** PDF indexer (`/manual`), **Operation CHARM** connector (`/charm`), and offline OTA rollback (`sudo revenant-update --rollback`). See [**07: Master Mechanic & Diagnostic Suite**](./docs/07-MASTER-MECHANIC-SUITE.md).
 
 ---
@@ -55,8 +56,8 @@ Instead of relying on mandatory cloud subscriptions, external API keys, or accou
 
 ### 3. 🤖 Autonomous Field Agents Ready Out-of-the-Box
 - **Revenant Custom Agent (`revenant-agent`)**: A native, ultra-lightweight autonomous agent written in Python, engineered specifically for Toughbook dual-core CPUs:
-  - **Specialized Personas & Dual Engines**: `/general`, `/mechanic`, `/electronics`, `/sysadmin` running on local offline `Qwen2.5-Coder-3B` (`/local`) or on-demand `OmniRoute` cloud routing (`/cloud`).
-  - **Tool Execution & Safety Guardrails**: `[EXEC: ...]`, `[READ: ...]`, `[WRITE: ...]`, `[FETCH: ...]`, `[DTC: ...]`, and `[MANUAL: ...]` with `[Y/n]` confirmation, `/kamikaze` autonomous mode, ANSI prompt sanitization, and destructive-command `YES` safety guardrails.
+  - **Specialized Personas & Dual Engines**: `/general`, `/mechanic`, `/electronics`, `/sysadmin`, `/ham` running on local offline `Qwen2.5-Coder-3B` (`/local`) or on-demand `OmniRoute` cloud routing (`/cloud`).
+  - **Tool Execution & Safety Guardrails**: `[EXEC]`, `[READ]`, `[WRITE]`, `[FETCH]`, `[DTC]`, `[MANUAL]`, `[SOLAR]`, `[GRID]`, `[BAND]`, `[CALL]` with `[Y/n]` confirmation, `/kamikaze` autonomous mode, ANSI prompt sanitization, and destructive-command `YES` safety guardrails.
   - **Live HUD, Voice & Field Tools**: Persistent bottom telemetry bar, `/handsfree` workshop voice loop, `/mic` Whisper STT, `/voice` Piper TTS, `/hw` & `/diag` hardware/serial sweep, `/compact`, `/save`/`/load`, `@/path/to/file`, and `/skills`.
   - **Master Mechanic Suite**: `/dtc`, `/vin`, `/recalls`, `/mot`, `/manual`, and `/charm` — see [**07: Master Mechanic & Diagnostic Suite**](./docs/07-MASTER-MECHANIC-SUITE.md).
   - **Global Hotkey (`Super + M`)**: Press `Super + M` (or `Ctrl + Alt + M`) anywhere on the desktop to immediately trigger the floating voice assistant.
@@ -153,6 +154,7 @@ Explore our dedicated documentation in the [`docs/`](./docs) directory:
 - [**05: Over-The-Air (OTA) Updates**](./docs/05-OTA-UPDATER.md) - Updating installed systems over the air.
 - [**06: i3 Window Manager Beginner's Manual**](./docs/06-I3-USER-MANUAL.md) - Jargon-free guide, visual splitting diagrams, workflows, and complete keybinding cheat sheet.
 - [**07: Master Mechanic & Diagnostic Suite**](./docs/07-MASTER-MECHANIC-SUITE.md) - Offline 28k+ DTC database (`/dtc`), UK DVSA MOT History API (`/mot`), NHTSA VIN/Recalls (`/vin`, `/recalls`), private Haynes/OEM PDF manual indexer (`/manual`), Operation CHARM connector (`/charm`), and offline field skills.
+- [**08: Amateur Radio / Ham Field Operator Suite**](./docs/08-AMATEUR-RADIO-SUITE.md) - `/ham` persona, `/solar` propagation, `/grid` & `/dist` bearings, `/band` dipole/vertical calculator, `/call` DXCC lookup, `/qso` ADIF 3.1 logger, `/rig` sweep, and Linux Ham stack (`wsjtx`, `fldigi`, `direwolf`, `rtl-sdr`, `hamlib`, `chirp`).
 
 ---
 
