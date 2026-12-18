@@ -3812,6 +3812,30 @@ Then inside revenant-agent, run:
   /manual list
 WMAN_EOF
 
+echo "[*] Installing Amateur Radio launcher, ~/Ham-Logs, and field utilities..."
+cat << 'WRAP_HAM' > "$PATCH_ROOT/usr/local/bin/ham"
+#!/usr/bin/env bash
+exec /usr/local/bin/revenant-agent --mode ham "$@"
+WRAP_HAM
+chmod +x "$PATCH_ROOT/usr/local/bin/ham"
+mkdir -p "$PATCH_ROOT/etc/skel/Ham-Logs"
+cat << 'HAM_EOF' > "$PATCH_ROOT/etc/skel/Ham-Logs/README.txt"
+Revenant OS — Amateur Radio ADIF 3.1 Field Logs
+=================================================
+Portable QSOs logged via `revenant-agent` (/qso) are saved here in:
+  revenant_field_log.adi
+
+Import directly into QRZ.com, LoTW, POTA, or SOTA!
+HAM_EOF
+mount --bind /proc "$PATCH_ROOT/proc" 2>/dev/null || true
+mount --bind /sys "$PATCH_ROOT/sys" 2>/dev/null || true
+mount --bind /dev "$PATCH_ROOT/dev" 2>/dev/null || true
+cp /etc/resolv.conf "$PATCH_ROOT/etc/resolv.conf" 2>/dev/null || true
+DEBIAN_FRONTEND=noninteractive chroot "$PATCH_ROOT" bash -c "apt-get update -qq && apt-get install -y --no-install-recommends libhamlib-utils rtl-sdr direwolf fldigi wsjtx gqrx-sdr gpsd gpsd-clients chrony && apt-get clean && rm -rf /var/lib/apt/lists/*" >/dev/null 2>&1 || true
+umount -l "$PATCH_ROOT/dev" 2>/dev/null || true
+umount -l "$PATCH_ROOT/sys" 2>/dev/null || true
+umount -l "$PATCH_ROOT/proc" 2>/dev/null || true
+
 echo "[*] Running Clean-Room Privacy Sanitization Pass on SquashFS..."
 # Remove any leftover personal builder accounts, home directories, Wi-Fi creds, SSH keys, and histories
 chroot "$PATCH_ROOT" userdel -r -f fixitdaz 2>/dev/null || true
@@ -3864,8 +3888,11 @@ echo "[*] Packaging patched SquashFS (xz compression)..."
 mksquashfs "$PATCH_ROOT" "$WORKSPACE_DIR/image/live/filesystem.squashfs" -comp xz -b 1M
 
 echo "[*] Building 1.1 Build 21.2 ISO with hybrid bootloader..."
-grub-mkrescue -o "$ISO_TARGET" "$WORKSPACE_DIR/image" --product-name="Revenant OS" --product-version="1.1 (Build 21.2)"
-cp -f "$ISO_TARGET" "$ISO_ALIAS"
+TMP_ISO="/var/tmp/revenant_os_1.1_build21.2.iso"
+grub-mkrescue -o "$TMP_ISO" "$WORKSPACE_DIR/image" --product-name="Revenant OS" --product-version="1.1 (Build 21.2)"
+cp -f "$TMP_ISO" "$ISO_TARGET"
+cp -f "$TMP_ISO" "$ISO_ALIAS"
+rm -f "$TMP_ISO"
 
 echo "[*] Cleaning up workspace..."
 rm -rf "$WORKSPACE_DIR" "$PATCH_ROOT"
