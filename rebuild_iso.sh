@@ -3831,7 +3831,7 @@ mount --bind /proc "$PATCH_ROOT/proc" 2>/dev/null || true
 mount --bind /sys "$PATCH_ROOT/sys" 2>/dev/null || true
 mount --bind /dev "$PATCH_ROOT/dev" 2>/dev/null || true
 cp /etc/resolv.conf "$PATCH_ROOT/etc/resolv.conf" 2>/dev/null || true
-DEBIAN_FRONTEND=noninteractive chroot "$PATCH_ROOT" bash -c "apt-get update -qq && apt-get install -y --no-install-recommends libhamlib-utils rtl-sdr direwolf fldigi wsjtx gqrx-sdr gpsd gpsd-clients chrony && apt-get clean && rm -rf /var/lib/apt/lists/*" >/dev/null 2>&1 || true
+DEBIAN_FRONTEND=noninteractive chroot "$PATCH_ROOT" bash -c "apt-get -o Acquire::http::Timeout=15 update -qq && apt-get -o Acquire::http::Timeout=15 install -y --no-install-recommends libhamlib-utils rtl-sdr direwolf gpsd gpsd-clients chrony && apt-get clean && rm -rf /var/lib/apt/lists/*" >/dev/null 2>&1 || true
 umount -l "$PATCH_ROOT/dev" 2>/dev/null || true
 umount -l "$PATCH_ROOT/sys" 2>/dev/null || true
 umount -l "$PATCH_ROOT/proc" 2>/dev/null || true
