@@ -15,7 +15,7 @@
 
 [![SourceForge Rising Star](https://img.shields.io/badge/SourceForge-Rising_Star_Award_Winner-gold?style=for-the-badge&logo=sourceforge)](https://sourceforge.net/projects/revenant-os/)
 [![Build Status](https://img.shields.io/badge/build-1.2_Build_22.0_Stable-00f0ff?style=for-the-badge&logo=linux)](https://github.com/Fixitdaz/revenant-os/releases)
-[![Download ISO](https://img.shields.io/badge/SourceForge-Download_Full_ISO_(3.46_GiB)-orange?style=for-the-badge&logo=sourceforge)](https://sourceforge.net/projects/revenant-os/files/latest/download)
+[![Download ISO](https://img.shields.io/badge/GitHub-Download_Split_ISO_(3.46_GiB)-orange?style=for-the-badge&logo=github)](https://github.com/Fixitdaz/revenant-os/releases/tag/v1.2.0-build22.0)
 [![Target](https://img.shields.io/badge/Hardware-Panasonic_Toughbook_CF--52-ff007f?style=for-the-badge)](https://github.com/Fixitdaz/revenant-os)
 [![Base](https://img.shields.io/badge/Kernel-Linux_6.1_Debian_Bookworm-purple?style=for-the-badge&logo=debian)](https://github.com/Fixitdaz/revenant-os)
 [![License](https://img.shields.io/badge/License-MIT_(Original_Work)-green?style=for-the-badge)](https://github.com/Fixitdaz/revenant-os/blob/main/LICENSE)

@@ -19,14 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-
-Scope Note:
-This MIT License applies to Revenant OS original configuration files, build
-scripts, custom tools, pack manifests, and documentation created by fixitdaztv.
-Upstream operating system packages, Linux kernel components, firmware, and
-third-party applications included in or installed alongside Revenant OS remain
-governed by their own respective licences (GPL, LGPL, Apache, BSD, MPL, and
-vendor licences). See docs/18-RELEASE-ENGINEERING.md and the generated SBOM
-for per-component licence details.
