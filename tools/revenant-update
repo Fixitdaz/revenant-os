@@ -74,17 +74,14 @@ for arg in "$@"; do
         exit 1
       fi
       echo -e "${YELLOW}[*] Rolling back Revenant OS to previous OTA snapshot...${RESET}"
-      for bin_name in revenant-agent ai revenant-update bugalugs bugalugs-bridge; do
+      for bin_name in revenant-agent ai revenant-update bugalugs bugalugs-bridge revenant-packs revenant-first-run; do
         if [ -f "$BACKUP_DIR/$bin_name" ]; then
           cp -f "$BACKUP_DIR/$bin_name" "/usr/local/bin/$bin_name"
           chmod +x "/usr/local/bin/$bin_name"
           echo -e "${GREEN}[✓] Restored /usr/local/bin/$bin_name${RESET}"
-        elif [ "$bin_name" = "bugalugs" ] && [ -f "$BACKUP_DIR/absent_bugalugs" ]; then
-          rm -f /usr/local/bin/bugalugs
-          echo -e "${GREEN}[✓] Removed newly added /usr/local/bin/bugalugs${RESET}"
-        elif [ "$bin_name" = "bugalugs-bridge" ] && [ -f "$BACKUP_DIR/absent_bugalugs_bridge" ]; then
-          rm -f /usr/local/bin/bugalugs-bridge
-          echo -e "${GREEN}[✓] Removed newly added /usr/local/bin/bugalugs-bridge${RESET}"
+        elif [ -f "$BACKUP_DIR/absent_${bin_name//-/_}" ]; then
+          rm -f "/usr/local/bin/$bin_name"
+          echo -e "${GREEN}[✓] Removed newly added /usr/local/bin/$bin_name${RESET}"
         fi
       done
       if [ -f "$BACKUP_DIR/bugalugs-offline.html" ]; then
@@ -104,14 +101,42 @@ for arg in "$@"; do
         rm -f /etc/skel/Desktop/Bugalugs_Online.desktop /root/Desktop/Bugalugs_Online.desktop /home/*/Desktop/Bugalugs_Online.desktop 2>/dev/null || true
         echo -e "${GREEN}[✓] Removed newly added Bugalugs Online desktop entries${RESET}"
       fi
-      if [ -f "$BACKUP_DIR/09-BUGALUGS-ONLINE.md" ]; then
-        mkdir -p /usr/local/share/doc/revenant-os
-        cp -f "$BACKUP_DIR/09-BUGALUGS-ONLINE.md" /usr/local/share/doc/revenant-os/09-BUGALUGS-ONLINE.md
-        echo -e "${GREEN}[✓] Restored /usr/local/share/doc/revenant-os/09-BUGALUGS-ONLINE.md${RESET}"
-      elif [ -f "$BACKUP_DIR/absent_bugalugs_doc" ]; then
-        rm -f /usr/local/share/doc/revenant-os/09-BUGALUGS-ONLINE.md
-        echo -e "${GREEN}[✓] Removed newly added /usr/local/share/doc/revenant-os/09-BUGALUGS-ONLINE.md${RESET}"
+      if [ -f "$BACKUP_DIR/revenant-first-run.desktop" ]; then
+        mkdir -p /usr/share/applications
+        cp -f "$BACKUP_DIR/revenant-first-run.desktop" /usr/share/applications/revenant-first-run.desktop
+      elif [ -f "$BACKUP_DIR/absent_first_run_desktop" ]; then
+        rm -f /usr/share/applications/revenant-first-run.desktop
       fi
+      if [ -f "$BACKUP_DIR/revenant-first-run-autostart.desktop" ]; then
+        mkdir -p /etc/xdg/autostart
+        cp -f "$BACKUP_DIR/revenant-first-run-autostart.desktop" /etc/xdg/autostart/revenant-first-run.desktop
+      elif [ -f "$BACKUP_DIR/absent_first_run_autostart" ]; then
+        rm -f /etc/xdg/autostart/revenant-first-run.desktop
+      fi
+      if [ -d "$BACKUP_DIR/packs_dir" ]; then
+        rm -rf /usr/share/revenant/packs
+        mkdir -p /usr/share/revenant
+        cp -a "$BACKUP_DIR/packs_dir" /usr/share/revenant/packs
+        echo -e "${GREEN}[✓] Restored /usr/share/revenant/packs${RESET}"
+      elif [ -f "$BACKUP_DIR/absent_packs_dir" ]; then
+        rm -rf /usr/share/revenant/packs
+        echo -e "${GREEN}[✓] Removed newly added /usr/share/revenant/packs${RESET}"
+      fi
+      if [ -f "$BACKUP_DIR/packs_state.json" ]; then
+        mkdir -p /var/lib/revenant/packs
+        cp -f "$BACKUP_DIR/packs_state.json" /var/lib/revenant/packs/state.json
+        echo -e "${GREEN}[✓] Restored /var/lib/revenant/packs/state.json${RESET}"
+      elif [ -f "$BACKUP_DIR/absent_packs_state" ]; then
+        rm -f /var/lib/revenant/packs/state.json
+      fi
+      for doc_name in 09-BUGALUGS-ONLINE.md 10-BETA-ROADMAP.md 11-PACKS.md 12-FIRST-RUN.md; do
+        if [ -f "$BACKUP_DIR/$doc_name" ]; then
+          mkdir -p /usr/local/share/doc/revenant-os
+          cp -f "$BACKUP_DIR/$doc_name" "/usr/local/share/doc/revenant-os/$doc_name"
+        elif [ -f "$BACKUP_DIR/absent_doc_${doc_name}" ]; then
+          rm -f "/usr/local/share/doc/revenant-os/$doc_name"
+        fi
+      done
       if [ -f "$BACKUP_DIR/version.json" ]; then
         mkdir -p /etc/revenant
         cp -f "$BACKUP_DIR/version.json" "$LOCAL_VERSION_FILE"
@@ -219,13 +244,11 @@ OTA_BACKUP_DIR="/var/backups/revenant-ota/latest"
 rm -rf "$OTA_BACKUP_DIR"
 mkdir -p "$OTA_BACKUP_DIR"
 chmod 700 /var/backups/revenant-ota
-for bin_name in revenant-agent ai revenant-update bugalugs bugalugs-bridge; do
+for bin_name in revenant-agent ai revenant-update bugalugs bugalugs-bridge revenant-packs revenant-first-run; do
   if [ -f "/usr/local/bin/$bin_name" ]; then
     cp -f "/usr/local/bin/$bin_name" "$OTA_BACKUP_DIR/$bin_name"
-  elif [ "$bin_name" = "bugalugs" ]; then
-    touch "$OTA_BACKUP_DIR/absent_bugalugs"
-  elif [ "$bin_name" = "bugalugs-bridge" ]; then
-    touch "$OTA_BACKUP_DIR/absent_bugalugs_bridge"
+  else
+    touch "$OTA_BACKUP_DIR/absent_${bin_name//-/_}"
   fi
 done
 if [ -f /usr/share/revenant/bugalugs-offline.html ]; then
@@ -238,11 +261,33 @@ if [ -f /usr/share/applications/bugalugs-online.desktop ]; then
 else
   touch "$OTA_BACKUP_DIR/absent_bugalugs_desktop"
 fi
-if [ -f /usr/local/share/doc/revenant-os/09-BUGALUGS-ONLINE.md ]; then
-  cp -f /usr/local/share/doc/revenant-os/09-BUGALUGS-ONLINE.md "$OTA_BACKUP_DIR/09-BUGALUGS-ONLINE.md"
+if [ -f /usr/share/applications/revenant-first-run.desktop ]; then
+  cp -f /usr/share/applications/revenant-first-run.desktop "$OTA_BACKUP_DIR/revenant-first-run.desktop"
 else
-  touch "$OTA_BACKUP_DIR/absent_bugalugs_doc"
+  touch "$OTA_BACKUP_DIR/absent_first_run_desktop"
 fi
+if [ -f /etc/xdg/autostart/revenant-first-run.desktop ]; then
+  cp -f /etc/xdg/autostart/revenant-first-run.desktop "$OTA_BACKUP_DIR/revenant-first-run-autostart.desktop"
+else
+  touch "$OTA_BACKUP_DIR/absent_first_run_autostart"
+fi
+if [ -d /usr/share/revenant/packs ]; then
+  cp -a /usr/share/revenant/packs "$OTA_BACKUP_DIR/packs_dir"
+else
+  touch "$OTA_BACKUP_DIR/absent_packs_dir"
+fi
+if [ -f /var/lib/revenant/packs/state.json ]; then
+  cp -f /var/lib/revenant/packs/state.json "$OTA_BACKUP_DIR/packs_state.json"
+else
+  touch "$OTA_BACKUP_DIR/absent_packs_state"
+fi
+for doc_name in 09-BUGALUGS-ONLINE.md 10-BETA-ROADMAP.md 11-PACKS.md 12-FIRST-RUN.md; do
+  if [ -f "/usr/local/share/doc/revenant-os/$doc_name" ]; then
+    cp -f "/usr/local/share/doc/revenant-os/$doc_name" "$OTA_BACKUP_DIR/$doc_name"
+  else
+    touch "$OTA_BACKUP_DIR/absent_doc_${doc_name}"
+  fi
+done
 if [ -f "$LOCAL_VERSION_FILE" ]; then
   cp -f "$LOCAL_VERSION_FILE" "$OTA_BACKUP_DIR/version.json"
 fi
@@ -466,20 +511,46 @@ if [ ! -f /opt/llama.cpp/llama-server ] || [ "$FORCE" = true ]; then
   fi
 fi
 
-if [ ! -f /opt/models/qwen2.5-coder-3b-instruct-q4_k_m.gguf ] || [ "$FORCE" = true ]; then
-  echo -e "${CYAN}  -> Downloading Qwen2.5-Coder-3B (Q4_K_M GGUF, ~2.1GB)...${RESET}"
-  mkdir -p /opt/models
-  if curl -L --progress-bar -o /opt/models/qwen2.5-coder-3b-instruct-q4_k_m.gguf \
-    https://huggingface.co/Qwen/Qwen2.5-Coder-3B-Instruct-GGUF/resolve/main/qwen2.5-coder-3b-instruct-q4_k_m.gguf; then
-    echo -e "${GREEN}[✓] Qwen2.5-Coder-3B model downloaded successfully.${RESET}"
+# Model download gating: respect installed RAM and saved first-run preference.
+# Existing 3B models are always preserved. Never download a 2.1 GB model silently.
+RAM_MB="${REVENANT_SIMULATE_RAM_MB:-$(awk '/MemTotal:/ {printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || echo 4096)}"
+MODEL_PREF=""
+if [ -f /etc/revenant/model_preference ]; then
+  MODEL_PREF="$(tr -d '[:space:]' < /etc/revenant/model_preference 2>/dev/null || true)"
+fi
+if [ -f /opt/models/qwen2.5-coder-3b-instruct-q4_k_m.gguf ]; then
+  echo -e "${GREEN}[✓] Existing Qwen2.5-Coder-3B model preserved.${RESET}"
+elif [ "$RAM_MB" -lt 6144 ]; then
+  echo -e "${CYAN}[*] RAM gating (${RAM_MB} MB < 6144 MB): keeping Qwen2.5-Coder-1.5B; skipping 3B download.${RESET}"
+else
+  DOWNLOAD_3B=false
+  if [ "$MODEL_PREF" = "3b" ]; then
+    DOWNLOAD_3B=true
+  elif [ -t 0 ] && [ -t 1 ]; then
+    echo -e "${CYAN}[*] Detected ${RAM_MB} MB RAM (>= 6144 MB). Optional Qwen2.5-Coder-3B download is ~2.1 GB.${RESET}"
+    printf "Download Qwen2.5-Coder-3B now? [y/N] "
+    read -r ans_3b || true
+    case "$ans_3b" in
+      y|Y|yes|YES) DOWNLOAD_3B=true ;;
+    esac
   else
-    echo -e "${YELLOW}[!] Download of 3B model did not finish; preserving existing model.${RESET}"
+    echo -e "${CYAN}[*] RAM >= 6144 MB (${RAM_MB} MB), but no interactive confirmation or saved '3b' preference; keeping 1.5B.${RESET}"
+  fi
+  if [ "$DOWNLOAD_3B" = true ]; then
+    echo -e "${CYAN}  -> Downloading Qwen2.5-Coder-3B (Q4_K_M GGUF, ~2.1GB)...${RESET}"
+    mkdir -p /opt/models
+    if curl -L --progress-bar -o /opt/models/qwen2.5-coder-3b-instruct-q4_k_m.gguf \
+      https://huggingface.co/Qwen/Qwen2.5-Coder-3B-Instruct-GGUF/resolve/main/qwen2.5-coder-3b-instruct-q4_k_m.gguf; then
+      echo -e "${GREEN}[✓] Qwen2.5-Coder-3B model downloaded successfully.${RESET}"
+    else
+      echo -e "${YELLOW}[!] Download of 3B model did not finish; preserving existing model.${RESET}"
+    fi
   fi
 fi
 
-# Fallback: if 3B is missing, ensure 1.5B is available
+# Fallback: if neither 3B nor 1.5B exists, ensure 1.5B is available
 if [ ! -f /opt/models/qwen2.5-coder-3b-instruct-q4_k_m.gguf ] && [ ! -f /opt/models/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf ]; then
-  echo -e "${CYAN}  -> Downloading Qwen2.5-Coder-1.5B fallback (~1.04GB)...${RESET}"
+  echo -e "${CYAN}  -> Downloading Qwen2.5-Coder-1.5B (~1.04GB)...${RESET}"
   curl -L --progress-bar -o /opt/models/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf \
     https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF/resolve/main/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf || true
 fi
@@ -878,6 +949,31 @@ Provide accurate, practical RF, antenna, and operating guidance."""
 }
 
 CONFIG_DIR = os.path.expanduser("~/.revenant")
+PACK_PERSONAS_DIR = os.environ.get("REVENANT_PERSONA_DIR", "/usr/share/revenant/packs/personas")
+
+
+def load_pack_personas():
+    """Load optional pack-registered personas without overriding built-in personas."""
+    if not os.path.isdir(PACK_PERSONAS_DIR):
+        return
+    for fname in sorted(os.listdir(PACK_PERSONAS_DIR)):
+        if not fname.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(PACK_PERSONAS_DIR, fname), "r", encoding="utf-8") as f:
+                pdata = json.load(f)
+            pid = (pdata.get("id") or "").strip().lower()
+            if pid and pid not in PERSONAS and pdata.get("prompt"):
+                PERSONAS[pid] = {
+                    "name": pdata.get("name", pid.title()),
+                    "color": pdata.get("color", CYAN),
+                    "prompt": pdata["prompt"],
+                }
+        except Exception:
+            pass
+
+
+load_pack_personas()
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
 CLOUD_CONF_PATH = os.path.join(CONFIG_DIR, "cloud.conf")
 MEMORY_FALLBACK_PATH = os.path.join(CONFIG_DIR, "agent_memory.json")
@@ -2343,11 +2439,16 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
         '/solar', '/grid', '/dist', '/band', '/call', '/qso', '/qso list', '/rig',
         '/cloud', '/cloud start', '/cloud stop', '/cloud free', '/cloud models', '/cloud model', '/cloud config', '/local',
         '/bugalugs', '/bugalugs status',
+        '/packs', '/packs list', '/packs status', '/wizard',
         '/remember', '/recall', '/compact', '/save', '/load', '/sessions',
         '/skills', '/skill', '/fetch',
         '/voice', '/voice on', '/voice off', '/mute', '/unmute',
         '/mic', '/talk', '/listen', '/clear', '/sysinfo', '/hw', '/diag', '/help', 'exit', 'quit'
     ]
+    for pid in PERSONAS:
+        pcmd = f"/{pid}"
+        if pcmd not in slash_commands:
+            slash_commands.append(pcmd)
 
     session = None
     if PROMPT_TOOLKIT_AVAILABLE:
@@ -2925,6 +3026,39 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             except Exception as e:
                 print(f"\n{RED}[!] Failed to launch Bugalugs Online: {e}{RESET}\n")
             continue
+        elif cmd_lower == '/packs' or cmd_lower.startswith('/packs '):
+            sub_args = user_input[6:].strip().split()
+            if not sub_args:
+                sub_args = ['status']
+            packs_bin = "/usr/local/bin/revenant-packs" if os.path.exists("/usr/local/bin/revenant-packs") else shutil.which("revenant-packs")
+            if not packs_bin:
+                print(f"\n{YELLOW}[!] /usr/local/bin/revenant-packs is not installed yet. Run 'sudo revenant-update' to install it.{RESET}\n")
+                continue
+            try:
+                res = subprocess.run([packs_bin, *sub_args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=15)
+                print(f"\n{CYAN}{res.stdout.strip()}{RESET}\n")
+            except Exception as e:
+                print(f"\n{RED}[!] Pack command error: {e}{RESET}\n")
+            continue
+        elif cmd_lower in ('/wizard', '/setup'):
+            wiz_bin = "/usr/local/bin/revenant-first-run" if os.path.exists("/usr/local/bin/revenant-first-run") else shutil.which("revenant-first-run")
+            if not wiz_bin:
+                print(f"\n{YELLOW}[!] /usr/local/bin/revenant-first-run is not installed yet. Run 'sudo revenant-update' to install it.{RESET}\n")
+                continue
+            if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+                subprocess.Popen([wiz_bin, "--rerun"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                print(f"\n{GREEN}[✓] Launched Revenant First-Run Setup Wizard.{RESET}\n")
+            else:
+                subprocess.run([wiz_bin, "--rerun", "--terminal"])
+            continue
+        elif cmd_lower.startswith('/') and cmd_lower[1:] in PERSONAS:
+            new_mode = cmd_lower[1:]
+            current_mode = new_mode
+            app_cfg["default_mode"] = new_mode
+            save_config(app_cfg)
+            history = [{"role": "system", "content": PERSONAS[current_mode]["prompt"]}]
+            print(f"{GREEN}[✓] Switched to {PERSONAS[current_mode]['name']} (pack persona).{RESET}\n")
+            continue
         elif cmd_lower in ('/help', '/?'):
             print(f"\n{CYAN}{BOLD}Revenant Field Agent Commands:{RESET}")
             print(f"  {BOLD}/mechanic{RESET}        Switch to Automotive OBD-II DTC & CAN Bus mode")
@@ -2941,6 +3075,8 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             print(f"  {BOLD}/cloud model <id>{RESET}   Switch active OmniRoute model (e.g. auto, opencode/qwen...)")
             print(f"  {BOLD}/local{RESET}           Switch to Offline Local 3B Model (shuts down OmniRoute)")
             print(f"  {BOLD}/bugalugs [status]{RESET} Open Bugalugs Online (Muse) window or check status")
+            print(f"  {BOLD}/packs [cmd]{RESET}      Manage optional role packs (list, info, status, install)")
+            print(f"  {BOLD}/wizard{RESET}           Rerun the Revenant First-Run Setup Wizard")
             print(f"  {BOLD}/hw | /diag{RESET}       Hardware/serial sweep (/diag sends sweep to agent)")
             print(f"  {BOLD}/skills | /skill <n>{RESET} List or load offline field skill packs")
             print(f"  {BOLD}/dtc <code [make]>{RESET} Offline 28,220+ OBD-II / OEM fault code lookup")
@@ -3171,12 +3307,22 @@ sync_bugalugs_asset() {
   fi
 }
 
-mkdir -p /usr/local/share/doc/revenant-os
+mkdir -p /usr/local/share/doc/revenant-os /usr/share/revenant/packs/manifests /var/lib/revenant/packs /etc/xdg/autostart
 sync_bugalugs_asset "tools/bugalugs" "/usr/local/bin/bugalugs" "0755"
 sync_bugalugs_asset "tools/bugalugs-bridge" "/usr/local/bin/bugalugs-bridge" "0755"
+sync_bugalugs_asset "tools/revenant-packs" "/usr/local/bin/revenant-packs" "0755"
+sync_bugalugs_asset "tools/revenant-first-run" "/usr/local/bin/revenant-first-run" "0755"
 sync_bugalugs_asset "tools/bugalugs-offline.html" "/usr/share/revenant/bugalugs-offline.html" "0644"
 sync_bugalugs_asset "tools/bugalugs-online.desktop" "/usr/share/applications/bugalugs-online.desktop" "0644"
-sync_bugalugs_asset "docs/09-BUGALUGS-ONLINE.md" "/usr/local/share/doc/revenant-os/09-BUGALUGS-ONLINE.md" "0644"
+sync_bugalugs_asset "tools/revenant-first-run.desktop" "/usr/share/applications/revenant-first-run.desktop" "0644"
+sync_bugalugs_asset "tools/revenant-first-run-autostart.desktop" "/etc/xdg/autostart/revenant-first-run.desktop" "0644"
+sync_bugalugs_asset "packs/checksums.sha256" "/usr/share/revenant/packs/checksums.sha256" "0644"
+for pack_m in ham mechanic electronics sysadmin; do
+  sync_bugalugs_asset "packs/manifests/${pack_m}.json" "/usr/share/revenant/packs/manifests/${pack_m}.json" "0644"
+done
+for doc_name in 09-BUGALUGS-ONLINE.md 10-BETA-ROADMAP.md 11-PACKS.md 12-FIRST-RUN.md; do
+  sync_bugalugs_asset "docs/${doc_name}" "/usr/local/share/doc/revenant-os/${doc_name}" "0644"
+done
 
 for ddir in /etc/skel/Desktop /root/Desktop /home/*/Desktop; do
   if [ -d "$ddir" ]; then
@@ -3242,10 +3388,14 @@ WMAN_EOF
 done
 echo -e "${GREEN}[✓] Offline DTC databases and ~/Workshop-Manuals directory ready.${RESET}"
 
-# TIER 2.95: Amateur Radio / Ham Field Operator Stack
-echo -e "${CYAN}[*] Installing Amateur Radio field utilities (Hamlib, RTL-SDR, Direwolf, Fldigi, WSJT-X, Chrony/GPS)...${RESET}"
-apt-get install -y --no-install-recommends \
-  libhamlib-utils rtl-sdr direwolf fldigi wsjtx gqrx-sdr gpsd gpsd-clients chrony chirp >/dev/null 2>&1 || true
+# TIER 2.95: Amateur Radio / Ham Field Operator Stack (Gated by 'ham' pack)
+if [ -x /usr/local/bin/revenant-packs ] && /usr/local/bin/revenant-packs is-installed ham >/dev/null 2>&1; then
+  echo -e "${CYAN}[*] Ham pack installed: syncing Amateur Radio field utilities (Hamlib, RTL-SDR, Direwolf, Fldigi, WSJT-X, Chrony/GPS)...${RESET}"
+  apt-get install -y --no-install-recommends \
+    libhamlib-utils rtl-sdr direwolf fldigi wsjtx gqrx-sdr gpsd gpsd-clients chrony chirp >/dev/null 2>&1 || true
+else
+  echo -e "${CYAN}[*] Ham pack not installed: skipping Ham APT packages (install anytime with 'sudo revenant-packs install ham').${RESET}"
+fi
 for u_home in /root /home/*; do
   if [ -d "$u_home" ]; then
     hdir="$u_home/Ham-Logs"
@@ -3675,6 +3825,7 @@ for i3_cfg in /etc/i3/config /etc/skel/.config/i3/config /root/.config/i3/config
     sed -i '/Revenant OS Hotkeys & Quick Reference/d' "$i3_cfg" 2>/dev/null || true
     sed -i '/revenant-agent/d' "$i3_cfg" 2>/dev/null || true
     sed -i '/\/usr\/local\/bin\/bugalugs/d' "$i3_cfg" 2>/dev/null || true
+    sed -i '/revenant-first-run/d' "$i3_cfg" 2>/dev/null || true
     cat << 'I3_HOTKEY' >> "$i3_cfg"
 
 # Revenant OS Hotkeys & Quick Reference
@@ -3686,6 +3837,7 @@ bindsym $mod+Shift+m exec --no-startup-id xfce4-terminal --title="Revenant Motor
 bindsym $mod+Shift+e exec --no-startup-id xfce4-terminal --title="Revenant Electronics Specialist" --geometry=105x32 -e "revenant-agent --mode electronics"
 bindsym $mod+Shift+s exec --no-startup-id xfce4-terminal --title="Revenant System Admin" --geometry=105x32 -e "revenant-agent --mode sysadmin"
 bindsym $mod+F1 exec --no-startup-id /usr/local/bin/revenant-i3-help
+exec --no-startup-id /usr/local/bin/revenant-first-run --autostart
 I3_HOTKEY
   fi
 done

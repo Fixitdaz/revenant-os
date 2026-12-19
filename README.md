@@ -30,6 +30,7 @@
 > - **Field Commander UX**: Live bottom telemetry HUD, Fish-style predictive text, standard clipboard shortcuts (`Ctrl+C/V/X/Z`, `Ctrl+Q` exit), `/kamikaze` autonomous execution with destructive-command `YES` guardrails & ANSI prompt sanitization, `/handsfree` workshop voice loop, `/hw` & `/diag` hardware/serial sweep, `/compact` & `/save`/`/load` sessions, `@/path/to/file` tagging, and 9 offline field skill packs (`/skills`).
 > - **Master Mechanic & Diagnostic Suite**: Offline **28,220+ OBD-II/OEM DTC database** (`/dtc`), **UK DVSA MOT History API** (`/mot`), **NHTSA VIN & Recalls** (`/vin`, `/recalls`), private **Bring-Your-Own-Manual** PDF indexer (`/manual`), **Operation CHARM** connector (`/charm`), and offline OTA rollback (`sudo revenant-update --rollback`). See [**07: Master Mechanic & Diagnostic Suite**](./docs/07-MASTER-MECHANIC-SUITE.md).
 > - **Bugalugs Online (Muse) (Beta)**: Launch your personal Meta Muse agent at `https://muse.ai` via `Super+B` (XFCE/i3), desktop icon, `bugalugs`, or `/bugalugs` (`/bugalugs status`) inside `revenant-agent` using an isolated Vivaldi profile (`~/.local/share/revenant/bugalugs-browser`), with honest fallback to `Revenant Local Agent (Offline)` and optional `bugalugs-bridge` Tailscale setup (`sudo revenant-update --beta`). See [**09: Bugalugs Online (Muse)**](./docs/09-BUGALUGS-ONLINE.md).
+> - **Core + Optional Packs & First-Run Wizard (Beta Phase 1)**: Lean base image with `revenant-packs` (checksum-verified `ham`, `mechanic`, `electronics`, `sysadmin` packs), RAM-aware model gating, Ham OTA gating, and `revenant-first-run` setup wizard. See [**10: Beta Roadmap**](./docs/10-BETA-ROADMAP.md), [**11: Optional Packs**](./docs/11-PACKS.md), and [**12: First-Run Wizard**](./docs/12-FIRST-RUN.md).
 
 ---
 
@@ -158,6 +159,9 @@ Explore our dedicated documentation in the [`docs/`](./docs) directory:
 - [**07: Master Mechanic & Diagnostic Suite**](./docs/07-MASTER-MECHANIC-SUITE.md) - Offline 28k+ DTC database (`/dtc`), UK DVSA MOT History API (`/mot`), NHTSA VIN/Recalls (`/vin`, `/recalls`), private Haynes/OEM PDF manual indexer (`/manual`), Operation CHARM connector (`/charm`), and offline field skills.
 - [**08: Amateur Radio / Ham Field Operator Suite**](./docs/08-AMATEUR-RADIO-SUITE.md) - `/ham` persona, `/solar` propagation, `/grid` & `/dist` bearings, `/band` dipole/vertical calculator, `/call` DXCC lookup, `/qso` ADIF 3.1 logger, `/rig` sweep, and Linux Ham stack (`wsjtx`, `fldigi`, `direwolf`, `rtl-sdr`, `hamlib`, `chirp`).
 - [**09: Bugalugs Online (Muse)**](./docs/09-BUGALUGS-ONLINE.md) - Dedicated Meta Muse launcher (`Super+B`), `/bugalugs` agent command, honest offline fallback, privacy isolation, and optional Tailscale reverse bridge.
+- [**10: Beta Roadmap**](./docs/10-BETA-ROADMAP.md) - Core plus Optional Packs architecture, phase status, and base ISO size audit.
+- [**11: Optional Packs (`revenant-packs`)**](./docs/11-PACKS.md) - Install, verify, and remove optional role suites cleanly.
+- [**12: First-Run Setup Wizard (`revenant-first-run`)**](./docs/12-FIRST-RUN.md) - Keyboard-only first-login setup, RAM-aware model choice, privacy, and accessibility options.
 
 ---
 

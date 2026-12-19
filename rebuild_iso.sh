@@ -400,6 +400,31 @@ Provide accurate, practical RF, antenna, and operating guidance."""
 }
 
 CONFIG_DIR = os.path.expanduser("~/.revenant")
+PACK_PERSONAS_DIR = os.environ.get("REVENANT_PERSONA_DIR", "/usr/share/revenant/packs/personas")
+
+
+def load_pack_personas():
+    """Load optional pack-registered personas without overriding built-in personas."""
+    if not os.path.isdir(PACK_PERSONAS_DIR):
+        return
+    for fname in sorted(os.listdir(PACK_PERSONAS_DIR)):
+        if not fname.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(PACK_PERSONAS_DIR, fname), "r", encoding="utf-8") as f:
+                pdata = json.load(f)
+            pid = (pdata.get("id") or "").strip().lower()
+            if pid and pid not in PERSONAS and pdata.get("prompt"):
+                PERSONAS[pid] = {
+                    "name": pdata.get("name", pid.title()),
+                    "color": pdata.get("color", CYAN),
+                    "prompt": pdata["prompt"],
+                }
+        except Exception:
+            pass
+
+
+load_pack_personas()
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
 CLOUD_CONF_PATH = os.path.join(CONFIG_DIR, "cloud.conf")
 MEMORY_FALLBACK_PATH = os.path.join(CONFIG_DIR, "agent_memory.json")
@@ -1865,11 +1890,16 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
         '/solar', '/grid', '/dist', '/band', '/call', '/qso', '/qso list', '/rig',
         '/cloud', '/cloud start', '/cloud stop', '/cloud free', '/cloud models', '/cloud model', '/cloud config', '/local',
         '/bugalugs', '/bugalugs status',
+        '/packs', '/packs list', '/packs status', '/wizard',
         '/remember', '/recall', '/compact', '/save', '/load', '/sessions',
         '/skills', '/skill', '/fetch',
         '/voice', '/voice on', '/voice off', '/mute', '/unmute',
         '/mic', '/talk', '/listen', '/clear', '/sysinfo', '/hw', '/diag', '/help', 'exit', 'quit'
     ]
+    for pid in PERSONAS:
+        pcmd = f"/{pid}"
+        if pcmd not in slash_commands:
+            slash_commands.append(pcmd)
 
     session = None
     if PROMPT_TOOLKIT_AVAILABLE:
@@ -2447,6 +2477,39 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             except Exception as e:
                 print(f"\n{RED}[!] Failed to launch Bugalugs Online: {e}{RESET}\n")
             continue
+        elif cmd_lower == '/packs' or cmd_lower.startswith('/packs '):
+            sub_args = user_input[6:].strip().split()
+            if not sub_args:
+                sub_args = ['status']
+            packs_bin = "/usr/local/bin/revenant-packs" if os.path.exists("/usr/local/bin/revenant-packs") else shutil.which("revenant-packs")
+            if not packs_bin:
+                print(f"\n{YELLOW}[!] /usr/local/bin/revenant-packs is not installed yet. Run 'sudo revenant-update' to install it.{RESET}\n")
+                continue
+            try:
+                res = subprocess.run([packs_bin, *sub_args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=15)
+                print(f"\n{CYAN}{res.stdout.strip()}{RESET}\n")
+            except Exception as e:
+                print(f"\n{RED}[!] Pack command error: {e}{RESET}\n")
+            continue
+        elif cmd_lower in ('/wizard', '/setup'):
+            wiz_bin = "/usr/local/bin/revenant-first-run" if os.path.exists("/usr/local/bin/revenant-first-run") else shutil.which("revenant-first-run")
+            if not wiz_bin:
+                print(f"\n{YELLOW}[!] /usr/local/bin/revenant-first-run is not installed yet. Run 'sudo revenant-update' to install it.{RESET}\n")
+                continue
+            if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+                subprocess.Popen([wiz_bin, "--rerun"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                print(f"\n{GREEN}[✓] Launched Revenant First-Run Setup Wizard.{RESET}\n")
+            else:
+                subprocess.run([wiz_bin, "--rerun", "--terminal"])
+            continue
+        elif cmd_lower.startswith('/') and cmd_lower[1:] in PERSONAS:
+            new_mode = cmd_lower[1:]
+            current_mode = new_mode
+            app_cfg["default_mode"] = new_mode
+            save_config(app_cfg)
+            history = [{"role": "system", "content": PERSONAS[current_mode]["prompt"]}]
+            print(f"{GREEN}[✓] Switched to {PERSONAS[current_mode]['name']} (pack persona).{RESET}\n")
+            continue
         elif cmd_lower in ('/help', '/?'):
             print(f"\n{CYAN}{BOLD}Revenant Field Agent Commands:{RESET}")
             print(f"  {BOLD}/mechanic{RESET}        Switch to Automotive OBD-II DTC & CAN Bus mode")
@@ -2463,6 +2526,8 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             print(f"  {BOLD}/cloud model <id>{RESET}   Switch active OmniRoute model (e.g. auto, opencode/qwen...)")
             print(f"  {BOLD}/local{RESET}           Switch to Offline Local 3B Model (shuts down OmniRoute)")
             print(f"  {BOLD}/bugalugs [status]{RESET} Open Bugalugs Online (Muse) window or check status")
+            print(f"  {BOLD}/packs [cmd]{RESET}      Manage optional role packs (list, info, status, install)")
+            print(f"  {BOLD}/wizard{RESET}           Rerun the Revenant First-Run Setup Wizard")
             print(f"  {BOLD}/hw | /diag{RESET}       Hardware/serial sweep (/diag sends sweep to agent)")
             print(f"  {BOLD}/skills | /skill <n>{RESET} List or load offline field skill packs")
             print(f"  {BOLD}/dtc <code [make]>{RESET} Offline 28,220+ OBD-II / OEM fault code lookup")
@@ -2814,6 +2879,26 @@ if [ -f "$SCRIPT_DIR/tools/bugalugs-offline.html" ]; then
 fi
 if [ -f "$SCRIPT_DIR/tools/bugalugs-online.desktop" ]; then
   cp -f "$SCRIPT_DIR/tools/bugalugs-online.desktop" "$PATCH_ROOT/usr/share/applications/bugalugs-online.desktop"
+fi
+if [ -f "$SCRIPT_DIR/tools/revenant-packs" ]; then
+  cp -f "$SCRIPT_DIR/tools/revenant-packs" "$PATCH_ROOT/usr/local/bin/revenant-packs"
+  chmod +x "$PATCH_ROOT/usr/local/bin/revenant-packs"
+fi
+if [ -f "$SCRIPT_DIR/tools/revenant-first-run" ]; then
+  cp -f "$SCRIPT_DIR/tools/revenant-first-run" "$PATCH_ROOT/usr/local/bin/revenant-first-run"
+  chmod +x "$PATCH_ROOT/usr/local/bin/revenant-first-run"
+fi
+if [ -d "$SCRIPT_DIR/packs" ]; then
+  mkdir -p "$PATCH_ROOT/usr/share/revenant/packs/manifests" "$PATCH_ROOT/var/lib/revenant/packs"
+  cp -f "$SCRIPT_DIR/packs/manifests/"*.json "$PATCH_ROOT/usr/share/revenant/packs/manifests/" 2>/dev/null || true
+  cp -f "$SCRIPT_DIR/packs/checksums.sha256" "$PATCH_ROOT/usr/share/revenant/packs/checksums.sha256" 2>/dev/null || true
+fi
+if [ -f "$SCRIPT_DIR/tools/revenant-first-run.desktop" ]; then
+  cp -f "$SCRIPT_DIR/tools/revenant-first-run.desktop" "$PATCH_ROOT/usr/share/applications/revenant-first-run.desktop"
+fi
+if [ -f "$SCRIPT_DIR/tools/revenant-first-run-autostart.desktop" ]; then
+  mkdir -p "$PATCH_ROOT/etc/xdg/autostart"
+  cp -f "$SCRIPT_DIR/tools/revenant-first-run-autostart.desktop" "$PATCH_ROOT/etc/xdg/autostart/revenant-first-run.desktop"
 fi
 
 for ddir in "$PATCH_ROOT/etc/skel/Desktop" "$PATCH_ROOT/root/Desktop" "$PATCH_ROOT/home/user/Desktop" "$PATCH_ROOT/home/revenant/Desktop"; do
@@ -3198,6 +3283,11 @@ fi
 if [ -f "$SCRIPT_DIR/docs/09-BUGALUGS-ONLINE.md" ]; then
   cp -f "$SCRIPT_DIR/docs/09-BUGALUGS-ONLINE.md" "$PATCH_ROOT/usr/local/share/doc/revenant-os/" 2>/dev/null || true
 fi
+for doc_name in 10-BETA-ROADMAP.md 11-PACKS.md 12-FIRST-RUN.md; do
+  if [ -f "$SCRIPT_DIR/docs/$doc_name" ]; then
+    cp -f "$SCRIPT_DIR/docs/$doc_name" "$PATCH_ROOT/usr/local/share/doc/revenant-os/" 2>/dev/null || true
+  fi
+done
 
 mkdir -p "$PATCH_ROOT/usr/share/applications"
 cat << 'DESK_I3_EOF' > "$PATCH_ROOT/usr/share/applications/switch-to-i3.desktop"
@@ -3335,6 +3425,7 @@ SHORTCUTS_EOF
   sed -i '/Revenant OS Hotkeys & Quick Reference/d' "$u_home/.config/i3/config" 2>/dev/null || true
   sed -i '/revenant-agent/d' "$u_home/.config/i3/config" 2>/dev/null || true
   sed -i '/\/usr\/local\/bin\/bugalugs/d' "$u_home/.config/i3/config" 2>/dev/null || true
+  sed -i '/revenant-first-run/d' "$u_home/.config/i3/config" 2>/dev/null || true
   cat << 'I3_HOTKEY' >> "$u_home/.config/i3/config"
 
 # Revenant OS Hotkeys & Quick Reference
@@ -3346,6 +3437,7 @@ bindsym $mod+Shift+m exec --no-startup-id xfce4-terminal --title="Revenant Motor
 bindsym $mod+Shift+e exec --no-startup-id xfce4-terminal --title="Revenant Electronics Specialist" --geometry=105x32 -e "revenant-agent --mode electronics"
 bindsym $mod+Shift+s exec --no-startup-id xfce4-terminal --title="Revenant System Admin" --geometry=105x32 -e "revenant-agent --mode sysadmin"
 bindsym $mod+F1 exec --no-startup-id /usr/local/bin/revenant-i3-help
+exec --no-startup-id /usr/local/bin/revenant-first-run --autostart
 I3_HOTKEY
 done
 
@@ -3582,6 +3674,7 @@ for i3_cfg in /mnt/target/etc/i3/config /mnt/target/etc/skel/.config/i3/config /
     sed -i '/Revenant OS Hotkeys & Quick Reference/d' "$i3_cfg" 2>/dev/null || true
     sed -i '/revenant-agent/d' "$i3_cfg" 2>/dev/null || true
     sed -i '/\/usr\/local\/bin\/bugalugs/d' "$i3_cfg" 2>/dev/null || true
+    sed -i '/revenant-first-run/d' "$i3_cfg" 2>/dev/null || true
     cat << 'I3_HOTKEY' >> "$i3_cfg"
 
 # Revenant OS Hotkeys & Quick Reference
@@ -3593,6 +3686,7 @@ bindsym $mod+Shift+m exec --no-startup-id xfce4-terminal --title="Revenant Motor
 bindsym $mod+Shift+e exec --no-startup-id xfce4-terminal --title="Revenant Electronics Specialist" --geometry=105x32 -e "revenant-agent --mode electronics"
 bindsym $mod+Shift+s exec --no-startup-id xfce4-terminal --title="Revenant System Admin" --geometry=105x32 -e "revenant-agent --mode sysadmin"
 bindsym $mod+F1 exec --no-startup-id /usr/local/bin/revenant-i3-help
+exec --no-startup-id /usr/local/bin/revenant-first-run --autostart
 I3_HOTKEY
   fi
 done

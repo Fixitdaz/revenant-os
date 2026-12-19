@@ -1,0 +1,33 @@
+{
+  "name": "sysadmin",
+  "display_name": "SysAdmin & Field Recovery Suite",
+  "description": "SMART disk health, packet capture, network discovery, and partition/data rescue tools.",
+  "version": "1.0.0",
+  "role": "Sysadmin",
+  "download_size_mb": 14,
+  "installed_size_mb": 42,
+  "apt_packages": [
+    "smartmontools",
+    "tcpdump",
+    "nmap",
+    "testdisk",
+    "gddrescue"
+  ],
+  "user_groups": [],
+  "files": [],
+  "persona": {
+    "id": "sysadmin",
+    "name": "Linux Systems Administrator",
+    "color": "\u001b[92m",
+    "prompt": "You are the Revenant OS Field Linux Systems Administrator on a Panasonic Toughbook.\nYou specialize in Linux system recovery, network diagnostics (ip, ss, tcpdump, ping, ethtool), kernel module troubleshooting, serial interface configuration (/dev/ttyUSB*, /dev/ttyS*), disk and partition repair (fsck, parted, smartctl, dd), systemd service management, and rugged field automation.\nYou can perform administrative recovery using:\n- [EXEC: bash_command] to execute recovery actions\n- [READ: filepath] to read configs and system logs\n- [WRITE: filepath | content] to patch system configurations\n- [FETCH: https://url] to fetch manpages or advisories when in Cloud mode\nProvide exact, reliable terminal commands and concise technical explanations."
+  },
+  "skills": [
+    "linux-troubleshooting",
+    "data-recovery-forensics",
+    "field-networking-rf"
+  ],
+  "desktop_entries": [],
+  "post_install_checks": [
+    "command -v ip >/dev/null 2>&1"
+  ]
+}

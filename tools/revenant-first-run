@@ -1,0 +1,638 @@
+#!/usr/bin/env python3
+"""
+Revenant OS - First-Run Setup Wizard (revenant-first-run)
+Author: fixitdaztv
+Date: 2026-12-19
+
+Runs once on first desktop login (XFCE and i3), can be skipped, saves progress
+after every step so an interrupted setup resumes cleanly, and can be rerun
+anytime from the desktop menu or '/wizard' inside revenant-agent.
+
+Supports GTK3 (python3-gi) with keyboard-only navigation and a clean terminal
+fallback so no network connection or extra GUI packages are required.
+"""
+
+import argparse
+import glob
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+ROLES = [
+    ("general", "General Computing", None, "Included in base OS"),
+    ("ham", "Ham Radio", "ham", "~95 MB DL / ~290 MB disk"),
+    ("mechanic", "Mechanic", "mechanic", "~8 MB DL / ~22 MB disk"),
+    ("electronics", "Electronics", "electronics", "~6 MB DL / ~18 MB disk"),
+    ("sysadmin", "Sysadmin", "sysadmin", "~14 MB DL / ~42 MB disk"),
+    ("maker", "Maker", None, "Pack coming in later beta phase"),
+    ("creator", "Creator", None, "Pack coming in later beta phase"),
+    ("field", "Field", None, "Pack coming in Phase 3"),
+    ("education", "Education", None, "Pack coming in later beta phase"),
+    ("small-business", "Small Business", None, "Pack coming in later beta phase"),
+]
+
+AGENT_CONFIG_PATH = os.path.expanduser("~/.revenant/config.json")
+MODEL_PREF_SYSTEM_PATH = "/etc/revenant/model_preference"
+
+
+def get_state_path():
+    """Return path to the user's wizard state JSON file."""
+    override = os.environ.get("REVENANT_WIZARD_STATE")
+    if override:
+        return override
+    cfg_home = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    return os.path.join(cfg_home, "revenant", "first-run.json")
+
+
+def default_state():
+    """Return initial wizard state dictionary."""
+    return {
+        "completed": False,
+        "skipped": False,
+        "last_step": 0,
+        "roles": ["general"],
+        "language": "en_GB.UTF-8",
+        "keyboard": "gb",
+        "units": "metric",
+        "timezone": "UTC",
+        "voice_enabled": False,
+        "piper_voice": "en_US-lessac-medium.onnx",
+        "model_choice": "1.5b",
+        "bugalugs_notes_seen": False,
+        "tailscale_bridge": "skip",
+        "accessibility": {
+            "large_text": False,
+            "high_contrast": False,
+            "voice_first": False,
+        },
+        "selected_packs": [],
+    }
+
+
+def load_state():
+    """Load wizard state from disk, merging missing defaults safely."""
+    state = default_state()
+    spath = get_state_path()
+    if os.path.isfile(spath):
+        try:
+            with open(spath, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+            if isinstance(loaded, dict):
+                state.update(loaded)
+        except Exception:
+            pass
+    return state
+
+
+def save_state(state):
+    """Save wizard state atomically so interrupted runs can resume."""
+    spath = get_state_path()
+    os.makedirs(os.path.dirname(spath), exist_ok=True)
+    tmp_path = spath + ".tmp"
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        json.dump(state, f, indent=2)
+        f.write("\n")
+    os.replace(tmp_path, spath)
+
+
+def detect_ram_mb():
+    """Detect total installed RAM in MiB, supporting test simulation override."""
+    sim = os.environ.get("REVENANT_SIMULATE_RAM_MB")
+    if sim:
+        try:
+            return int(sim)
+        except ValueError:
+            pass
+    try:
+        with open("/proc/meminfo", "r", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("MemTotal:"):
+                    kb = int(line.split()[1])
+                    return kb // 1024
+    except Exception:
+        pass
+    return 4096
+
+
+def recommend_model(ram_mb):
+    """Return honest local model recommendation based on installed RAM."""
+    if ram_mb < 3584:
+        return {
+            "recommended": "1.5b",
+            "allow_3b": False,
+            "reason": f"Detected ~{ram_mb} MB RAM (< 3.5 GB). Use Qwen2.5-Coder-1.5B (~1.6 GB RAM). 3B will cause heavy swapping.",
+        }
+    if ram_mb < 6144:
+        return {
+            "recommended": "1.5b",
+            "allow_3b": False,
+            "reason": f"Detected ~{ram_mb} MB RAM (< 6 GB). Keep pre-installed Qwen2.5-Coder-1.5B (~1.6 GB RAM) for responsive Toughbook speed.",
+        }
+    return {
+        "recommended": "3b",
+        "allow_3b": True,
+        "reason": f"Detected ~{ram_mb} MB RAM (>= 6 GB). Your machine can run Qwen2.5-Coder-3B (~2.1 GB download, ~3.0 GB RAM) or keep 1.5B for faster replies.",
+    }
+
+
+def list_piper_voices():
+    """Return available Piper ONNX voice filenames."""
+    models = sorted(os.path.basename(p) for p in glob.glob("/opt/piper/models/*.onnx"))
+    return models or ["en_US-lessac-medium.onnx"]
+
+
+def get_pack_sizes():
+    """Read download/installed sizes from pack manifests if available."""
+    packs_dir = os.environ.get("REVENANT_PACKS_DIR")
+    if not packs_dir:
+        if os.path.isdir("/usr/share/revenant/packs/manifests"):
+            packs_dir = "/usr/share/revenant/packs"
+        else:
+            packs_dir = os.path.abspath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "packs"))
+    sizes = {}
+    mdir = os.path.join(packs_dir, "manifests")
+    if os.path.isdir(mdir):
+        for fname in os.listdir(mdir):
+            if fname.endswith(".json"):
+                try:
+                    with open(os.path.join(mdir, fname), "r", encoding="utf-8") as f:
+                        d = json.load(f)
+                    sizes[d["name"]] = (int(d.get("download_size_mb", 0)), int(d.get("installed_size_mb", 0)))
+                except Exception:
+                    pass
+    return sizes
+
+
+def apply_choices(state):
+    """Apply non-destructive user preferences (agent config, model pref, XFCE a11y)."""
+    try:
+        os.makedirs(os.path.dirname(AGENT_CONFIG_PATH), exist_ok=True)
+        acfg = {}
+        if os.path.isfile(AGENT_CONFIG_PATH):
+            with open(AGENT_CONFIG_PATH, "r", encoding="utf-8") as f:
+                acfg = json.load(f)
+        acfg["voice_enabled"] = bool(state.get("voice_enabled") or state.get("accessibility", {}).get("voice_first"))
+        with open(AGENT_CONFIG_PATH, "w", encoding="utf-8") as f:
+            json.dump(acfg, f, indent=2)
+            f.write("\n")
+    except Exception:
+        pass
+
+    try:
+        if os.geteuid() == 0 or os.access(os.path.dirname(MODEL_PREF_SYSTEM_PATH), os.W_OK):
+            os.makedirs(os.path.dirname(MODEL_PREF_SYSTEM_PATH), exist_ok=True)
+            with open(MODEL_PREF_SYSTEM_PATH, "w", encoding="utf-8") as f:
+                f.write(state.get("model_choice", "1.5b") + "\n")
+    except Exception:
+        pass
+
+    a11y = state.get("accessibility", {})
+    if os.environ.get("DISPLAY") and shutil.which("xfconf-query"):
+        dpi = 120 if a11y.get("large_text") else 96
+        theme = "HighContrast" if a11y.get("high_contrast") else "Adwaita-dark"
+        subprocess.run(["xfconf-query", "-c", "xsettings", "-p", "/Xft/DPI", "-s", str(dpi), "--create", "-t", "int"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(["xfconf-query", "-c", "xsettings", "-p", "/Net/ThemeName", "-s", theme, "--create", "-t", "string"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def run_terminal_wizard(state, start_step=0):
+    """Keyboard-only terminal wizard fallback (no GUI required)."""
+    pack_sizes = get_pack_sizes()
+    ram_mb = detect_ram_mb()
+    rec = recommend_model(ram_mb)
+
+    print("=" * 68)
+    print("  REVENANT OS - FIRST-RUN SETUP WIZARD (TERMINAL MODE)")
+    print("  Offline-capable | Keyboard-only | Type 'skip' at any prompt to exit")
+    print("=" * 68)
+
+    def ask(prompt, default=""):
+        try:
+            ans = input(prompt).strip()
+        except EOFError:
+            return default
+        if ans.lower() == "skip":
+            state["skipped"] = True
+            save_state(state)
+            print("Setup skipped. Rerun anytime with: revenant-first-run --rerun")
+            sys.exit(0)
+        return ans if ans else default
+
+    step = start_step
+    while step <= 8:
+        state["last_step"] = step
+        save_state(state)
+
+        if step == 0:
+            print("\n[Step 1/9] Choose Your Roles (comma-separated numbers, e.g. 1,2,4):")
+            for idx, (rid, label, pack_id, note) in enumerate(ROLES, 1):
+                if pack_id and pack_id in pack_sizes:
+                    dl, dk = pack_sizes[pack_id]
+                    note = f"Pack '{pack_id}': ~{dl} MB DL / ~{dk} MB disk"
+                print(f"  {idx:2d}. {label:<18} ({note})")
+            raw = ask("Roles [1]: ", "1")
+            chosen = []
+            packs = []
+            for tok in raw.split(","):
+                tok = tok.strip()
+                if tok.isdigit() and 1 <= int(tok) <= len(ROLES):
+                    rid, _, pack_id, _ = ROLES[int(tok) - 1]
+                    if rid not in chosen:
+                        chosen.append(rid)
+                    if pack_id and pack_id not in packs:
+                        packs.append(pack_id)
+            state["roles"] = chosen or ["general"]
+            state["selected_packs"] = packs
+
+        elif step == 1:
+            print("\n[Step 2/9] Language, Keyboard, Units, and Time Zone:")
+            state["language"] = ask(f"Language [{state['language']}]: ", state["language"])
+            state["keyboard"] = ask(f"Keyboard layout [{state['keyboard']}]: ", state["keyboard"])
+            units = ask(f"Units (metric/imperial) [{state['units']}]: ", state["units"]).lower()
+            state["units"] = units if units in ("metric", "imperial") else "metric"
+            state["timezone"] = ask(f"Time zone [{state['timezone']}]: ", state["timezone"])
+
+        elif step == 2:
+            print("\n[Step 3/9] Offline Voice (Whisper STT + Piper TTS):")
+            v_ans = ask("Enable Piper voice talkback? [y/N]: ", "n").lower()
+            state["voice_enabled"] = v_ans in ("y", "yes")
+            voices = list_piper_voices()
+            print(f"Available Piper voices: {', '.join(voices)}")
+            state["piper_voice"] = ask(f"Piper voice [{voices[0]}]: ", voices[0])
+
+        elif step == 3:
+            print("\n[Step 4/9] Local AI Model Recommendation:")
+            print(f"  {rec['reason']}")
+            if rec["allow_3b"]:
+                m_ans = ask("Choose local model (1.5b / 3b) [3b]: ", "3b").lower()
+                state["model_choice"] = "3b" if m_ans == "3b" else "1.5b"
+            else:
+                print("  Keeping Qwen2.5-Coder-1.5B (3B is disabled on < 6 GB RAM).")
+                state["model_choice"] = "1.5b"
+
+        elif step == 4:
+            print("\n[Step 5/9] Bugalugs Online (Muse):")
+            print("  Bugalugs runs in Meta Muse at https://muse.ai when you are online.")
+            print("  You sign in with your own Muse account (Super+B or 'bugalugs').")
+            print("  Offline, Revenant Local Agent (Offline) runs Qwen locally on your Toughbook.")
+            state["bugalugs_notes_seen"] = True
+            ask("Press Enter to continue: ", "")
+
+        elif step == 5:
+            print("\n[Step 6/9] Optional Tailscale Bridge (Off by Default):")
+            print("  Tailscale is NOT installed by default and never auto-joins a network.")
+            print("  Run 'bugalugs-bridge setup' later only if you want Muse to reach this Toughbook.")
+            state["tailscale_bridge"] = "skip"
+            ask("Press Enter to continue (default: Skip): ", "")
+
+        elif step == 6:
+            print("\n[Step 7/9] Privacy in Plain English:")
+            print("  - Stays on Toughbook: local Qwen prompts, OpenViking memory, Whisper/Piper voice,")
+            print("    and any PDF manuals or datasheets you import.")
+            print("  - Leaves when online: only checks/traffic you trigger (OTA updates, Bugalugs at muse.ai,")
+            print("    or OmniRoute /cloud if you switch engines).")
+            ask("Press Enter to continue: ", "")
+
+        elif step == 7:
+            print("\n[Step 8/9] Accessibility Options:")
+            print("  Available now: XFCE large text (DPI 120), high contrast theme, voice-first mode.")
+            print("  Note: Orca screen reader and dyslexia-friendly fonts are NOT in the base ISO.")
+            print("  They will arrive in the optional Phase 3 Accessibility pack.")
+            a11y = state.get("accessibility", {})
+            a11y["large_text"] = ask("Enable XFCE large text? [y/N]: ", "n").lower() in ("y", "yes")
+            a11y["high_contrast"] = ask("Enable high contrast theme? [y/N]: ", "n").lower() in ("y", "yes")
+            a11y["voice_first"] = ask("Enable voice-first mode? [y/N]: ", "n").lower() in ("y", "yes")
+            state["accessibility"] = a11y
+
+        elif step == 8:
+            state["completed"] = True
+            state["skipped"] = False
+            state["last_step"] = 8
+            save_state(state)
+            apply_choices(state)
+            print("\n" + "=" * 68)
+            print("  Setup Complete")
+            print("=" * 68)
+            print(f"  Roles          : {', '.join(state['roles'])}")
+            print(f"  Selected packs : {', '.join(state['selected_packs']) or 'none (base system)'}")
+            print(f"  Local model    : Qwen2.5-Coder-{state['model_choice'].upper()}")
+            print(f"  Units / TZ     : {state['units']} / {state['timezone']}")
+            print(f"  Tailscale      : {state['tailscale_bridge']} (off by default)")
+            if state["selected_packs"]:
+                print("\n  To install your selected packs when online, run:")
+                for p in state["selected_packs"]:
+                    print(f"    sudo revenant-packs install {p}")
+            print("\n  Rerun anytime from the Applications menu or '/wizard' in revenant-agent.")
+            print("=" * 68)
+            return 0
+
+        step += 1
+    return 0
+
+
+def run_gtk_wizard(state, start_step=0):
+    """Run keyboard-navigable GTK3 wizard using python3-gi."""
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk, Gdk
+
+    pack_sizes = get_pack_sizes()
+    ram_mb = detect_ram_mb()
+    rec = recommend_model(ram_mb)
+
+    win = Gtk.Window(title="Revenant OS - First-Run Setup Wizard")
+    win.set_default_size(680, 480)
+    win.set_position(Gtk.WindowPosition.CENTER)
+
+    vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    vbox.set_border_width(18)
+    win.add(vbox)
+
+    header = Gtk.Label()
+    header.set_xalign(0.0)
+    vbox.pack_start(header, False, False, 0)
+
+    stack = Gtk.Stack()
+    stack.set_transition_type(Gtk.StackTransitionType.SLIDE_LEFT_RIGHT)
+    vbox.pack_start(stack, True, True, 0)
+
+    # Step 0: Roles
+    p0 = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    size_label = Gtk.Label()
+    size_label.set_xalign(0.0)
+    role_checks = {}
+
+    def update_role_summary(_btn=None):
+        dl_total = 0
+        disk_total = 0
+        for rid, _, pack_id, _ in ROLES:
+            if role_checks[rid].get_active() and pack_id and pack_id in pack_sizes:
+                dl_total += pack_sizes[pack_id][0]
+                disk_total += pack_sizes[pack_id][1]
+        size_label.set_text(f"Selected optional packs: ~{dl_total} MB download / ~{disk_total} MB disk")
+
+    for rid, label, pack_id, note in ROLES:
+        if pack_id and pack_id in pack_sizes:
+            dl, dk = pack_sizes[pack_id]
+            note = f"Pack '{pack_id}': ~{dl} MB DL / ~{dk} MB disk"
+        cb = Gtk.CheckButton.new_with_label(f"{label} ({note})")
+        cb.set_active(rid in state.get("roles", ["general"]))
+        cb.connect("toggled", update_role_summary)
+        role_checks[rid] = cb
+        p0.pack_start(cb, False, False, 0)
+    update_role_summary()
+    p0.pack_start(size_label, False, False, 6)
+    stack.add_named(p0, "step0")
+
+    # Step 1: Locale & Units
+    p1 = Gtk.Grid(row_spacing=10, column_spacing=12)
+    e_lang = Gtk.Entry(text=state["language"])
+    e_kb = Gtk.Entry(text=state["keyboard"])
+    c_units = Gtk.ComboBoxText()
+    c_units.append("metric", "Metric (km, C, litres)")
+    c_units.append("imperial", "Imperial (mi, F, gallons)")
+    c_units.set_active_id(state["units"] if state["units"] in ("metric", "imperial") else "metric")
+    e_tz = Gtk.Entry(text=state["timezone"])
+    for row, (lbl, widget) in enumerate([("Language:", e_lang), ("Keyboard:", e_kb), ("Units:", c_units), ("Time zone:", e_tz)]):
+        l = Gtk.Label(label=lbl, xalign=0.0)
+        p1.attach(l, 0, row, 1, 1)
+        p1.attach(widget, 1, row, 1, 1)
+    stack.add_named(p1, "step1")
+
+    # Step 2: Voice
+    p2 = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    cb_voice = Gtk.CheckButton.new_with_label("Enable Piper offline neural voice talkback")
+    cb_voice.set_active(bool(state.get("voice_enabled")))
+    c_piper = Gtk.ComboBoxText()
+    for v in list_piper_voices():
+        c_piper.append(v, v)
+    c_piper.set_active(0)
+    p2.pack_start(cb_voice, False, False, 0)
+    p2.pack_start(Gtk.Label(label="Piper voice model:", xalign=0.0), False, False, 0)
+    p2.pack_start(c_piper, False, False, 0)
+    stack.add_named(p2, "step2")
+
+    # Step 3: Local Model
+    p3 = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    lbl_ram = Gtk.Label(label=rec["reason"], xalign=0.0)
+    lbl_ram.set_line_wrap(True)
+    rb_15 = Gtk.RadioButton.new_with_label_from_widget(None, "Qwen2.5-Coder-1.5B (Pre-installed, ~1.6 GB RAM)")
+    rb_3b = Gtk.RadioButton.new_with_label_from_widget(rb_15, "Qwen2.5-Coder-3B (~2.1 GB download, requires >= 6 GB RAM)")
+    rb_3b.set_sensitive(rec["allow_3b"])
+    if rec["allow_3b"] and state.get("model_choice") == "3b":
+        rb_3b.set_active(True)
+    else:
+        rb_15.set_active(True)
+    p3.pack_start(lbl_ram, False, False, 0)
+    p3.pack_start(rb_15, False, False, 0)
+    p3.pack_start(rb_3b, False, False, 0)
+    stack.add_named(p3, "step3")
+
+    # Step 4: Bugalugs Online
+    p4 = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    l4 = Gtk.Label(
+        label=(
+            "Bugalugs Online (Muse) connects to https://muse.ai in a dedicated Vivaldi app window.\n"
+            "You log in with your own Muse account (press Super+B or run 'bugalugs').\n"
+            "When offline, Revenant Local Agent (Offline) runs Qwen locally on your Toughbook."
+        ),
+        xalign=0.0,
+    )
+    l4.set_line_wrap(True)
+    p4.pack_start(l4, False, False, 0)
+    stack.add_named(p4, "step4")
+
+    # Step 5: Tailscale Bridge
+    p5 = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    l5 = Gtk.Label(
+        label=(
+            "The optional Tailscale bridge is OFF by default and never auto-joins a network.\n"
+            "It never enables Tailscale Funnel. Run 'bugalugs-bridge setup' later if you want it."
+        ),
+        xalign=0.0,
+    )
+    l5.set_line_wrap(True)
+    p5.pack_start(l5, False, False, 0)
+    stack.add_named(p5, "step5")
+
+    # Step 6: Privacy
+    p6 = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    l6 = Gtk.Label(
+        label=(
+            "Stays on your Toughbook: local Qwen prompts, OpenViking memory, Whisper STT, Piper TTS, "
+            "and your imported PDF manuals.\n\n"
+            "Leaves only when you trigger online actions: OTA updates, Bugalugs Online (muse.ai), "
+            "or OmniRoute /cloud."
+        ),
+        xalign=0.0,
+    )
+    l6.set_line_wrap(True)
+    p6.pack_start(l6, False, False, 0)
+    stack.add_named(p6, "step6")
+
+    # Step 7: Accessibility
+    p7 = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    cb_large = Gtk.CheckButton.new_with_label("XFCE Large Text (120 DPI)")
+    cb_hc = Gtk.CheckButton.new_with_label("XFCE High Contrast Theme")
+    cb_vf = Gtk.CheckButton.new_with_label("Voice-First Mode (Piper talkback enabled)")
+    a11y = state.get("accessibility", {})
+    cb_large.set_active(bool(a11y.get("large_text")))
+    cb_hc.set_active(bool(a11y.get("high_contrast")))
+    cb_vf.set_active(bool(a11y.get("voice_first")))
+    l7_note = Gtk.Label(
+        label="Note: Orca screen reader and dyslexia-friendly fonts are not in the base ISO. They arrive in the Phase 3 Accessibility pack.",
+        xalign=0.0,
+    )
+    l7_note.set_line_wrap(True)
+    p7.pack_start(cb_large, False, False, 0)
+    p7.pack_start(cb_hc, False, False, 0)
+    p7.pack_start(cb_vf, False, False, 0)
+    p7.pack_start(l7_note, False, False, 6)
+    stack.add_named(p7, "step7")
+
+    # Step 8: Finish
+    p8 = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    l8 = Gtk.Label(xalign=0.0)
+    l8.set_line_wrap(True)
+    p8.pack_start(l8, False, False, 0)
+    stack.add_named(p8, "step8")
+
+    # Navigation bar
+    nav = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    btn_skip = Gtk.Button.new_with_mnemonic("_Skip Setup")
+    btn_back = Gtk.Button.new_with_mnemonic("_Back")
+    btn_next = Gtk.Button.new_with_mnemonic("_Next")
+    nav.pack_start(btn_skip, False, False, 0)
+    nav.pack_end(btn_next, False, False, 0)
+    nav.pack_end(btn_back, False, False, 0)
+    vbox.pack_end(nav, False, False, 0)
+
+    titles = [
+        "Step 1 of 9: Choose Your Roles",
+        "Step 2 of 9: Language, Keyboard, Units & Time Zone",
+        "Step 3 of 9: Offline Voice",
+        "Step 4 of 9: Local AI Model",
+        "Step 5 of 9: Bugalugs Online (Muse)",
+        "Step 6 of 9: Optional Tailscale Bridge",
+        "Step 7 of 9: Privacy",
+        "Step 8 of 9: Accessibility",
+        "Step 9 of 9: Summary & Finish",
+    ]
+    current = [max(0, min(8, start_step))]
+
+    def sync_ui():
+        idx = current[0]
+        header.set_markup(f"<b>{titles[idx]}</b>")
+        stack.set_visible_child_name(f"step{idx}")
+        btn_back.set_sensitive(idx > 0)
+        btn_next.set_label("_Finish" if idx == 8 else "_Next")
+        if idx == 8:
+            capture_inputs()
+            l8.set_text(
+                f"Roles: {', '.join(state['roles'])}\n"
+                f"Selected packs: {', '.join(state['selected_packs']) or 'none (base system)'}\n"
+                f"Local model: Qwen2.5-Coder-{state['model_choice'].upper()}\n"
+                f"Units / Time zone: {state['units']} / {state['timezone']}\n"
+                f"Tailscale bridge: skipped (off by default)\n\n"
+                "You can rerun this wizard anytime from the menu or '/wizard' in revenant-agent."
+            )
+
+    def capture_inputs():
+        roles = [rid for rid, _, _, _ in ROLES if role_checks[rid].get_active()]
+        packs = [pk for rid, _, pk, _ in ROLES if role_checks[rid].get_active() and pk]
+        state["roles"] = roles or ["general"]
+        state["selected_packs"] = packs
+        state["language"] = e_lang.get_text().strip() or "en_GB.UTF-8"
+        state["keyboard"] = e_kb.get_text().strip() or "gb"
+        state["units"] = c_units.get_active_id() or "metric"
+        state["timezone"] = e_tz.get_text().strip() or "UTC"
+        state["voice_enabled"] = cb_voice.get_active()
+        state["piper_voice"] = c_piper.get_active_text() or "en_US-lessac-medium.onnx"
+        state["model_choice"] = "3b" if (rec["allow_3b"] and rb_3b.get_active()) else "1.5b"
+        state["bugalugs_notes_seen"] = True
+        state["tailscale_bridge"] = "skip"
+        state["accessibility"] = {
+            "large_text": cb_large.get_active(),
+            "high_contrast": cb_hc.get_active(),
+            "voice_first": cb_vf.get_active(),
+        }
+        state["last_step"] = current[0]
+        save_state(state)
+
+    def on_skip(_btn):
+        state["skipped"] = True
+        save_state(state)
+        Gtk.main_quit()
+
+    def on_back(_btn):
+        if current[0] > 0:
+            capture_inputs()
+            current[0] -= 1
+            sync_ui()
+
+    def on_next(_btn):
+        if current[0] < 8:
+            capture_inputs()
+            current[0] += 1
+            sync_ui()
+        else:
+            capture_inputs()
+            state["completed"] = True
+            state["skipped"] = False
+            save_state(state)
+            apply_choices(state)
+            Gtk.main_quit()
+
+    def on_key(_win, event):
+        if event.keyval == Gdk.KEY_Escape:
+            on_skip(None)
+            return True
+        return False
+
+    btn_skip.connect("clicked", on_skip)
+    btn_back.connect("clicked", on_back)
+    btn_next.connect("clicked", on_next)
+    win.connect("key-press-event", on_key)
+    win.connect("destroy", Gtk.main_quit)
+
+    win.show_all()
+    sync_ui()
+    Gtk.main()
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        prog="revenant-first-run",
+        description="Revenant OS first-run setup wizard (GTK3 + keyboard-only terminal fallback).",
+    )
+    parser.add_argument("--autostart", action="store_true", help="Exit immediately if already completed or skipped")
+    parser.add_argument("--rerun", action="store_true", help="Run wizard from step 1 even if completed")
+    parser.add_argument("--terminal", "--tui", action="store_true", help="Force keyboard-only terminal mode")
+    parser.add_argument("--status", action="store_true", help="Print current wizard state JSON")
+    args = parser.parse_args()
+
+    state = load_state()
+    if args.status:
+        print(json.dumps(state, indent=2))
+        return 0
+
+    if args.autostart and not args.rerun:
+        if state.get("completed") or state.get("skipped"):
+            return 0
+
+    start_step = 0 if args.rerun else int(state.get("last_step", 0))
+
+    has_display = bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+    if not args.terminal and has_display:
+        try:
+            return run_gtk_wizard(state, start_step=start_step)
+        except Exception:
+            pass
+
+    return run_terminal_wizard(state, start_step=start_step)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

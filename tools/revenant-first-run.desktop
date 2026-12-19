@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Revenant First-Run Setup Wizard
+GenericName=System Setup Wizard
+Comment=Configure roles, voice, local AI model, privacy, and accessibility
+Exec=/usr/local/bin/revenant-first-run --rerun
+Icon=preferences-system
+Terminal=false
+StartupNotify=true
+Categories=Settings;System;Utility;
