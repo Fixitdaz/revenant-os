@@ -24,14 +24,28 @@ ROLES = [
     ("general", "General Computing", None, "Included in base OS"),
     ("ham", "Ham Radio", "ham", "~95 MB DL / ~290 MB disk"),
     ("mechanic", "Mechanic", "mechanic", "~8 MB DL / ~22 MB disk"),
-    ("electronics", "Electronics", "electronics", "~6 MB DL / ~18 MB disk"),
+    ("electronics", "Electronics", "electronics", "~22 MB DL / ~65 MB disk"),
     ("sysadmin", "Sysadmin", "sysadmin", "~14 MB DL / ~42 MB disk"),
-    ("maker", "Maker", None, "Pack coming in later beta phase"),
-    ("creator", "Creator", None, "Pack coming in later beta phase"),
-    ("field", "Field", None, "Pack coming in Phase 3"),
-    ("education", "Education", None, "Pack coming in later beta phase"),
-    ("small-business", "Small Business", None, "Pack coming in later beta phase"),
+    ("field", "Field", "field", "~5 MB DL / ~11 MB disk"),
+    ("security", "Security", "security", "~18 MB DL / ~45 MB disk"),
+    ("accessibility", "Accessibility", "accessibility", "~12 MB DL / ~58 MB disk"),
+    ("rescue", "Rescue", "rescue", "~2 MB DL / ~7 MB disk"),
 ]
+
+
+def calculate_selected_pack_totals(selected_role_ids, pack_sizes):
+    """Return (download_mb, installed_mb, selected_packs) for selectable real packs."""
+    selected_set = set(selected_role_ids)
+    dl_total = 0
+    disk_total = 0
+    selected_packs = []
+    for rid, _, pack_id, _ in ROLES:
+        if rid in selected_set and pack_id and pack_id in pack_sizes:
+            dl_total += pack_sizes[pack_id][0]
+            disk_total += pack_sizes[pack_id][1]
+            if pack_id not in selected_packs:
+                selected_packs.append(pack_id)
+    return dl_total, disk_total, selected_packs
 
 AGENT_CONFIG_PATH = os.path.expanduser("~/.revenant/config.json")
 MODEL_PREF_SYSTEM_PATH = "/etc/revenant/model_preference"
@@ -247,7 +261,9 @@ def run_terminal_wizard(state, start_step=0):
                     if pack_id and pack_id not in packs:
                         packs.append(pack_id)
             state["roles"] = chosen or ["general"]
-            state["selected_packs"] = packs
+            dl_total, disk_total, synced_packs = calculate_selected_pack_totals(state["roles"], pack_sizes)
+            state["selected_packs"] = synced_packs or packs
+            print(f"  Selected optional packs: ~{dl_total} MB download / ~{disk_total} MB disk")
 
         elif step == 1:
             print("\n[Step 2/9] Language, Keyboard, Units, and Time Zone:")
@@ -373,12 +389,8 @@ def run_gtk_wizard(state, start_step=0):
     role_checks = {}
 
     def update_role_summary(_btn=None):
-        dl_total = 0
-        disk_total = 0
-        for rid, _, pack_id, _ in ROLES:
-            if role_checks[rid].get_active() and pack_id and pack_id in pack_sizes:
-                dl_total += pack_sizes[pack_id][0]
-                disk_total += pack_sizes[pack_id][1]
+        selected_rids = [rid for rid, _, _, _ in ROLES if role_checks[rid].get_active()]
+        dl_total, disk_total, _ = calculate_selected_pack_totals(selected_rids, pack_sizes)
         size_label.set_text(f"Selected optional packs: ~{dl_total} MB download / ~{disk_total} MB disk")
 
     for rid, label, pack_id, note in ROLES:
@@ -541,12 +553,17 @@ def run_gtk_wizard(state, start_step=0):
         btn_next.set_label("_Finish" if idx == 8 else "_Next")
         if idx == 8:
             capture_inputs()
+            pack_cmds = ""
+            if state["selected_packs"]:
+                cmds = "\n".join(f"  sudo revenant-packs install {p}" for p in state["selected_packs"])
+                pack_cmds = f"\n\nInstall your selected packs when online:\n{cmds}"
             l8.set_text(
                 f"Roles: {', '.join(state['roles'])}\n"
                 f"Selected packs: {', '.join(state['selected_packs']) or 'none (base system)'}\n"
                 f"Local model: Qwen2.5-Coder-{state['model_choice'].upper()}\n"
                 f"Units / Time zone: {state['units']} / {state['timezone']}\n"
-                f"Tailscale bridge: skipped (off by default)\n\n"
+                f"Tailscale bridge: skipped (off by default)"
+                f"{pack_cmds}\n\n"
                 "You can rerun this wizard anytime from the menu or '/wizard' in revenant-agent."
             )
 

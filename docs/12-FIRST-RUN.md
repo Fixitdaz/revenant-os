@@ -21,7 +21,7 @@ The first-run setup wizard runs automatically once when you log in to XFCE or i3
 
 ## What the Wizard Configures
 
-1. **Roles**: Select one or more roles (General, Ham Radio, Mechanic, Electronics, Maker, Sysadmin, Creator, Field, Education, Small Business). The wizard displays live download and disk sizes for available Phase 1 packs.
+1. **Roles**: Select one or more roles (General, Ham Radio, Mechanic, Electronics, Sysadmin, Field, Security, Accessibility, Rescue). The wizard displays live download and disk sizes for every available optional pack.
 2. **Locale and Units**: Set language, keyboard layout, metric or imperial units, and time zone.
 3. **Offline Voice**: Enable or disable Piper neural talkback and pick from installed Piper ONNX voices in `/opt/piper/models/`.
 4. **Local AI Model (RAM-Aware)**:
@@ -31,7 +31,7 @@ The first-run setup wizard runs automatically once when you log in to XFCE or i3
 5. **Bugalugs Online (Muse)**: Explains that Bugalugs runs at `https://muse.ai` with your own Muse account (`Super+B`), while local mode remains `Revenant Local Agent (Offline)`.
 6. **Optional Tailscale Bridge**: Explains that Tailscale is off by default, never auto-joins, and never enables Funnel. Defaults to Skip.
 7. **Privacy**: Plain-English summary of what stays on your Toughbook versus what leaves when you use online features.
-8. **Accessibility**: Immediately toggles XFCE large text (`120 DPI`), high contrast theme, and voice-first mode. Clearly notes that **Orca screen reader** and **dyslexia-friendly fonts** are not in the base ISO and will arrive in the Phase 3 Accessibility pack.
+8. **Accessibility**: Immediately toggles XFCE large text (`120 DPI`), high contrast theme, and voice-first mode. Clearly notes that **Orca screen reader** and **dyslexia-friendly fonts** are not in the base ISO and are available through the optional Accessibility pack (`sudo revenant-packs install accessibility`, ~12 MB DL / ~58 MB disk).
 9. **Summary**: Shows your selected roles, pack install commands, and skipped items.
 
 ---

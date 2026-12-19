@@ -28,7 +28,7 @@ WHAT_LEAVES_TABLE = [
     ("Tailscale Bridge (bugalugs-bridge)", "Encrypted tailnet wireguard traffic when enabled", "Tailscale coordination & your tailnet peers", "Run bugalugs-bridge down (off by default)"),
     ("Ham Radio (/solar, /call)", "Solar index query or callsign lookup", "hamqsl.com / callook.info", "Only runs when you invoke /solar or /call"),
     ("Mechanic (/mot, /vin, /recalls)", "UK reg, VIN, or vehicle make/model/year", "DVSA MOT API / NHTSA vPIC API", "Only runs when you invoke /mot, /vin, or /recalls"),
-    ("Offline Map Downloads (Phase 3B)", "Regional OpenStreetMap tile requests", "OpenStreetMap tile mirrors", "Only runs when you download a region"),
+    ("Offline Map Downloads", "Regional OpenStreetMap tile requests", "OpenStreetMap tile mirrors", "Only runs when you download a region"),
 ]
 
 

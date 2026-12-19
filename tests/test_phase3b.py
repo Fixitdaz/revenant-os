@@ -156,6 +156,41 @@ class TestPhase3BBackupAndBugReport(unittest.TestCase):
         self.assertIn("Optional Accessibility pack (~12 MB DL / ~58 MB disk)", text)
         self.assertNotIn("will arrive in the optional Phase 3", text)
 
+    def test_first_run_roles_field_pack_totals_and_no_stale_text(self):
+        import importlib.util
+        from importlib.machinery import SourceFileLoader
+
+        loader = SourceFileLoader("revenant_first_run_mod", str(TOOLS_DIR / "revenant-first-run"))
+        spec = importlib.util.spec_from_loader("revenant_first_run_mod", loader)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        role_map = {rid: pack_id for rid, _, pack_id, _ in mod.ROLES}
+        self.assertIn("general", role_map)
+        for expected_pack in ("ham", "mechanic", "electronics", "sysadmin", "field", "security", "accessibility", "rescue"):
+            self.assertEqual(role_map.get(expected_pack), expected_pack)
+        for removed_role in ("maker", "creator", "education", "small-business"):
+            self.assertNotIn(removed_role, role_map)
+
+        pack_sizes = mod.get_pack_sizes()
+        self.assertEqual(pack_sizes["field"], (5, 11))
+        self.assertEqual(pack_sizes["accessibility"], (12, 58))
+        self.assertEqual(pack_sizes["security"], (18, 45))
+        self.assertEqual(pack_sizes["rescue"], (2, 7))
+        self.assertEqual(pack_sizes["electronics"], (22, 65))
+
+        dl, dk, packs = mod.calculate_selected_pack_totals(["general", "field", "rescue"], pack_sizes)
+        self.assertEqual((dl, dk, packs), (7, 18, ["field", "rescue"]))
+        dl2, dk2, packs2 = mod.calculate_selected_pack_totals(["general", "rescue"], pack_sizes)
+        self.assertEqual((dl2, dk2, packs2), (2, 7, ["rescue"]))
+        self.assertEqual(mod.calculate_selected_pack_totals(["general"], pack_sizes), (0, 0, []))
+
+        wizard_text = (TOOLS_DIR / "revenant-first-run").read_text(encoding="utf-8").lower()
+        for stale in ("beta phase", "phase 3", "coming in"):
+            self.assertNotIn(stale, wizard_text)
+        sec_text = (TOOLS_DIR / "revenant-security").read_text(encoding="utf-8").lower()
+        self.assertNotIn("(phase 3b)", sec_text)
+
 
 if __name__ == "__main__":
     unittest.main()
