@@ -238,6 +238,20 @@ fetch_ota_sums() {
   fi
   [ -s "$OTA_SUMS_FILE" ] || return 1
   if [ -s "$sig_tmp" ]; then
+    local pinned_pubkey="RWT3xUijARr0+hTnVZLHmZtvEYyZgBtM2Wo0Z+/slml4Iqs4F0kC5CLd"
+    if [ -z "${REVENANT_MINISIGN_PUBKEY:-}" ]; then
+      if [ ! -f "$pubkey" ] || grep -q "PLACEHOLDER" "$pubkey" 2>/dev/null; then
+        mkdir -p "$(dirname "$pubkey")"
+        printf 'untrusted comment: Revenant OS Release Public Key\n%s\n' "$pinned_pubkey" > "$pubkey"
+        chmod 0644 "$pubkey"
+        echo -e "${GREEN}[✓] Installed Revenant OS release public key to $pubkey.${RESET}"
+      fi
+      if ! command -v minisign >/dev/null 2>&1; then
+        echo -e "${CYAN}[*] Installing minisign (~17 KB) for signature verification...${RESET}"
+        apt-get update -qq >/dev/null 2>&1 || true
+        apt-get install -y --no-install-recommends minisign >/dev/null 2>&1 || true
+      fi
+    fi
     if [ ! -f "$pubkey" ] || grep -q "PLACEHOLDER" "$pubkey" 2>/dev/null || ! command -v minisign >/dev/null 2>&1; then
       echo -e "${RED}[!] OTA-SHA256SUMS.minisig is present but cannot be verified (missing minisign or release public key). Refusing update.${RESET}" >&2
       rm -f "$OTA_SUMS_FILE" "$sig_tmp"
