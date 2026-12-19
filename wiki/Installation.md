@@ -39,7 +39,7 @@ Replace `/dev/sdX` with your actual USB stick device, not a partition like `/dev
 ## 4. First-Run Setup Wizard
 
 On v1.2.0 (Build 22.0), `revenant-first-run` starts automatically on your first login (or later via `/wizard` in `revenant-agent`):
-- Select your field roles (`General`, `Ham Radio`, `Mechanic`, `Electronics`, `Sysadmin`, `Field`, etc.) with pack sizes shown before confirmation.
+- Select your field roles (`General`, `Ham Radio`, `Mechanic`, `Electronics`, `Sysadmin`, `Field`, `Security`, `Accessibility`, `Rescue`) with pack sizes shown before confirmation.
 - Set language, keyboard, units, and time zone.
 - Test your microphone and Piper voice.
 - Choose `Qwen2.5-Coder-1.5B` (recommended under 6 GB RAM) or `3B` (6 GB RAM and above).

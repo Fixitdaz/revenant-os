@@ -4,7 +4,7 @@ Revenant OS uses a **Core plus Optional Packs** model. You get a lean, fast base
 
 ---
 
-## Available Phase 1 Packs
+## Available Packs
 
 | Pack | Role | Est. Download | Est. Disk | Included Tools & Skills |
 | :--- | :--- | :--- | :--- | :--- |
