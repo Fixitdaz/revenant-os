@@ -10,7 +10,7 @@ Revenant OS uses a **Core plus Optional Packs** model. You get a lean, fast base
 | :--- | :--- | :--- | :--- | :--- |
 | `ham` | Ham Radio | ~95 MB | ~290 MB | `libhamlib-utils`, `rtl-sdr`, `direwolf`, `fldigi`, `wsjtx`, `gqrx-sdr`, `gpsd`, `gpsd-clients`, `chrony`, `chirp`, `dialout`/`plugdev` groups, `/ham` persona |
 | `mechanic` | Mechanic | ~8 MB | ~22 MB | `can-utils`, `sqlite3`, `poppler-utils`, `automotive-obd2` skill, `/mechanic` persona |
-| `electronics` | Electronics | ~6 MB | ~18 MB | `avrdude`, `minicom`, `picocom`, `screen`, `usbutils`, `electronics-repair` skill, `/electronics` persona |
+| `electronics` | Electronics | ~22 MB | ~65 MB | `avrdude`, `esptool`, `minicom`, `picocom`, `sigrok-cli`, `pulseview`, `usbutils`, `electronics-repair` skill, `/electronics` persona |
 | `sysadmin` | Sysadmin | ~14 MB | ~42 MB | `smartmontools`, `tcpdump`, `nmap`, `testdisk`, `gddrescue`, recovery/networking skills, `/sysadmin` persona |
 
 ---

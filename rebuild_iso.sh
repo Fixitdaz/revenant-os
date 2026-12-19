@@ -361,13 +361,17 @@ Provide step-by-step, highly practical diagnostic procedures."""
         "name": "Electronics Specialist",
         "color": MAGENTA,
         "prompt": """You are the Revenant OS Electronics Diagnostic Specialist on a Panasonic Toughbook.
-You specialize in circuit troubleshooting, board-level repair, semiconductor testing (MOSFETs, diodes, transistors, voltage regulators), multimeter/oscilloscope test points, schematic analysis, soldering/rework guidance, and microcontroller firmware (Arduino, ESP32, STM32, PIC).
+You specialize in circuit troubleshooting, board-level repair, semiconductor testing, multimeter/oscilloscope test points, and microcontroller firmware.
+IMPORTANT RULES:
+1. Never do resistor/capacitor/Ohm's law/divider/LED/trace arithmetic in your head when /usr/local/bin/revenant-bench is available; run or cite the deterministic calculator.
+2. Always cite your component source type: [curated database], [user datasheet index: filename page N], or [pattern decode].
+3. Never guess pinouts, SMD markings, or absolute maximum ratings. If a part is not in the curated database or user datasheet index, say so plainly.
 You can inspect and flash hardware using:
-- [EXEC: bash_command] to run commands (e.g. lsusb, dmesg, minicom, avrdude, esptool)
-- [READ: filepath] to inspect pinouts or datasheets
+- [EXEC: revenant-bench ...] or [EXEC: bash_command] (lsusb, dmesg, picocom, avrdude, esptool)
+- [READ: filepath] to inspect pinouts, notes, or datasheets
 - [WRITE: filepath | content] to write firmware or notes
-- [FETCH: https://url] to fetch component datasheets or pinouts when in Cloud mode
-Provide clear, safe, component-level diagnostic steps and pinout details."""
+- [FETCH: https://url] to fetch datasheets when in Cloud mode
+Provide clear, safe, component-level diagnostic steps."""
     },
     "sysadmin": {
         "name": "Linux Systems Administrator",
@@ -1891,6 +1895,10 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
         '/cloud', '/cloud start', '/cloud stop', '/cloud free', '/cloud models', '/cloud model', '/cloud config', '/local',
         '/bugalugs', '/bugalugs status',
         '/packs', '/packs list', '/packs status', '/wizard',
+        '/bench', '/ohms', '/resistor', '/smd', '/cap', '/divider', '/led', '/trace',
+        '/serial', '/usb', '/part', '/chip', '/component', '/pinout', '/smdmark',
+        '/formulas', '/datasheet', '/datasheet add', '/datasheet search', '/datasheet list',
+        '/note', '/note add', '/note list', '/note search', '/note export',
         '/remember', '/recall', '/compact', '/save', '/load', '/sessions',
         '/skills', '/skill', '/fetch',
         '/voice', '/voice on', '/voice off', '/mute', '/unmute',
@@ -2502,6 +2510,32 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             else:
                 subprocess.run([wiz_bin, "--rerun", "--terminal"])
             continue
+        elif cmd_lower in ('/bench', '/ohms', '/resistor', '/smd', '/cap', '/divider', '/led', '/trace', '/serial', '/usb', '/part', '/chip', '/component', '/pinout', '/smdmark', '/formulas', '/datasheet', '/note') or any(cmd_lower.startswith(p + ' ') for p in ('/bench', '/ohms', '/resistor', '/smd', '/cap', '/divider', '/led', '/trace', '/serial', '/usb', '/part', '/chip', '/component', '/pinout', '/smdmark', '/formulas', '/datasheet', '/note')):
+            bench_bin = "/usr/local/bin/revenant-bench" if os.path.exists("/usr/local/bin/revenant-bench") else shutil.which("revenant-bench")
+            if not bench_bin:
+                print(f"\n{YELLOW}[!] /usr/local/bin/revenant-bench is not installed yet. Run 'sudo revenant-update' to install it.{RESET}\n")
+                continue
+            tokens = user_input.strip().split()
+            head = tokens[0].lower().lstrip('/')
+            rest = tokens[1:]
+            alias_map = {"chip": "part", "component": "part", "pinout": "part"}
+            if head == "bench":
+                bench_args = rest if rest else ["--help"]
+            else:
+                subcmd = alias_map.get(head, head)
+                if subcmd in ("serial", "usb") and not rest:
+                    rest = ["list"]
+                elif subcmd == "datasheet" and not rest:
+                    rest = ["list"]
+                elif subcmd == "note" and not rest:
+                    rest = ["list"]
+                bench_args = [subcmd, *rest]
+            try:
+                res = subprocess.run([bench_bin, *bench_args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
+                print(f"\n{CYAN}{res.stdout.strip()}{RESET}\n")
+            except Exception as e:
+                print(f"\n{RED}[!] Bench tool error: {e}{RESET}\n")
+            continue
         elif cmd_lower.startswith('/') and cmd_lower[1:] in PERSONAS:
             new_mode = cmd_lower[1:]
             current_mode = new_mode
@@ -2528,6 +2562,8 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             print(f"  {BOLD}/bugalugs [status]{RESET} Open Bugalugs Online (Muse) window or check status")
             print(f"  {BOLD}/packs [cmd]{RESET}      Manage optional role packs (list, info, status, install)")
             print(f"  {BOLD}/wizard{RESET}           Rerun the Revenant First-Run Setup Wizard")
+            print(f"  {BOLD}/bench | /ohms | /resistor | /smd | /cap | /divider | /led | /trace{RESET} Deterministic electronics calculators")
+            print(f"  {BOLD}/serial | /usb | /part | /smdmark | /formulas | /datasheet | /note{RESET} Serial/USB, component DB, datasheets & notes")
             print(f"  {BOLD}/hw | /diag{RESET}       Hardware/serial sweep (/diag sends sweep to agent)")
             print(f"  {BOLD}/skills | /skill <n>{RESET} List or load offline field skill packs")
             print(f"  {BOLD}/dtc <code [make]>{RESET} Offline 28,220+ OBD-II / OEM fault code lookup")
@@ -2888,9 +2924,18 @@ if [ -f "$SCRIPT_DIR/tools/revenant-first-run" ]; then
   cp -f "$SCRIPT_DIR/tools/revenant-first-run" "$PATCH_ROOT/usr/local/bin/revenant-first-run"
   chmod +x "$PATCH_ROOT/usr/local/bin/revenant-first-run"
 fi
+if [ -f "$SCRIPT_DIR/tools/revenant-bench" ]; then
+  cp -f "$SCRIPT_DIR/tools/revenant-bench" "$PATCH_ROOT/usr/local/bin/revenant-bench"
+  chmod +x "$PATCH_ROOT/usr/local/bin/revenant-bench"
+fi
+if [ -f "$SCRIPT_DIR/packs/electronics/parts_db.json" ]; then
+  mkdir -p "$PATCH_ROOT/usr/share/revenant/electronics"
+  cp -f "$SCRIPT_DIR/packs/electronics/parts_db.json" "$PATCH_ROOT/usr/share/revenant/electronics/parts_db.json"
+fi
 if [ -d "$SCRIPT_DIR/packs" ]; then
-  mkdir -p "$PATCH_ROOT/usr/share/revenant/packs/manifests" "$PATCH_ROOT/var/lib/revenant/packs"
+  mkdir -p "$PATCH_ROOT/usr/share/revenant/packs/manifests" "$PATCH_ROOT/usr/share/revenant/packs/electronics" "$PATCH_ROOT/var/lib/revenant/packs"
   cp -f "$SCRIPT_DIR/packs/manifests/"*.json "$PATCH_ROOT/usr/share/revenant/packs/manifests/" 2>/dev/null || true
+  cp -f "$SCRIPT_DIR/packs/electronics/parts_db.json" "$PATCH_ROOT/usr/share/revenant/packs/electronics/parts_db.json" 2>/dev/null || true
   cp -f "$SCRIPT_DIR/packs/checksums.sha256" "$PATCH_ROOT/usr/share/revenant/packs/checksums.sha256" 2>/dev/null || true
 fi
 if [ -f "$SCRIPT_DIR/tools/revenant-first-run.desktop" ]; then
@@ -3283,7 +3328,7 @@ fi
 if [ -f "$SCRIPT_DIR/docs/09-BUGALUGS-ONLINE.md" ]; then
   cp -f "$SCRIPT_DIR/docs/09-BUGALUGS-ONLINE.md" "$PATCH_ROOT/usr/local/share/doc/revenant-os/" 2>/dev/null || true
 fi
-for doc_name in 10-BETA-ROADMAP.md 11-PACKS.md 12-FIRST-RUN.md; do
+for doc_name in 10-BETA-ROADMAP.md 11-PACKS.md 12-FIRST-RUN.md 13-ELECTRONICS-BENCH.md; do
   if [ -f "$SCRIPT_DIR/docs/$doc_name" ]; then
     cp -f "$SCRIPT_DIR/docs/$doc_name" "$PATCH_ROOT/usr/local/share/doc/revenant-os/" 2>/dev/null || true
   fi

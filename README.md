@@ -162,6 +162,7 @@ Explore our dedicated documentation in the [`docs/`](./docs) directory:
 - [**10: Beta Roadmap**](./docs/10-BETA-ROADMAP.md) - Core plus Optional Packs architecture, phase status, and base ISO size audit.
 - [**11: Optional Packs (`revenant-packs`)**](./docs/11-PACKS.md) - Install, verify, and remove optional role suites cleanly.
 - [**12: First-Run Setup Wizard (`revenant-first-run`)**](./docs/12-FIRST-RUN.md) - Keyboard-only first-login setup, RAM-aware model choice, privacy, and accessibility options.
+- [**13: Electronics Bench Suite (`revenant-bench`)**](./docs/13-ELECTRONICS-BENCH.md) - Deterministic calculators, serial/USB tools, curated component & SMD lookup, formulas reference, PDF datasheet indexer, and bench notes.
 
 ---
 
