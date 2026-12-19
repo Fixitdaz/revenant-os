@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Revenant Hardware Health
+GenericName=Hardware Health Dashboard
+Comment=One-screen battery, SMART disk, CPU, RAM, network, USB/SDR, and service health
+Exec=/usr/local/bin/revenant-health
+Icon=utilities-system-monitor
+Terminal=false
+StartupNotify=true
+Categories=System;Utility;

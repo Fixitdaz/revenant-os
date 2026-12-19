@@ -1,0 +1,9 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Revenant First-Run Setup
+Comment=Launch Revenant OS first-run setup wizard on first login
+Exec=/usr/local/bin/revenant-first-run --autostart
+Hidden=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

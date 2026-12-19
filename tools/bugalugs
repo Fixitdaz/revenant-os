@@ -1,0 +1,319 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# Revenant OS - Bugalugs Online (Muse) Desktop Launcher
+# Author: fixitdaztv
+# Date: 2026-12-19
+#
+# Opens Meta Muse (https://muse.ai) in a dedicated app-style browser window
+# using an isolated profile directory so your Muse session persists cleanly.
+# Falls back honestly to Revenant Local Agent (Offline - Qwen) when offline.
+# ==============================================================================
+set -euo pipefail
+
+MUSE_URL="https://muse.ai"
+PROFILE_DIR="${HOME}/.local/share/revenant/bugalugs-browser"
+WINDOW_CLASS="BugalugsOnline"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+if [ -f "/usr/share/revenant/bugalugs-offline.html" ]; then
+  OFFLINE_PAGE="/usr/share/revenant/bugalugs-offline.html"
+else
+  OFFLINE_PAGE="${SCRIPT_DIR}/bugalugs-offline.html"
+fi
+
+BROWSER_BIN=""
+BROWSER_MODE="none"
+
+# Detect browser in priority order:
+# 1. Chromium-family app-mode browsers (Vivaldi ships in the Revenant OS ISO)
+# 2. Plain-window fallback browsers
+detect_browser() {
+  local app_candidates=(
+    "vivaldi-stable"
+    "vivaldi"
+    "chromium"
+    "chromium-browser"
+    "google-chrome-stable"
+    "google-chrome"
+  )
+  local plain_candidates=(
+    "firefox"
+    "firefox-esr"
+    "x-www-browser"
+    "xdg-open"
+  )
+
+  local candidate=""
+  for candidate in "${app_candidates[@]}"; do
+    if command -v "$candidate" >/dev/null 2>&1; then
+      BROWSER_BIN="$(command -v "$candidate")"
+      BROWSER_MODE="app"
+      return 0
+    fi
+  done
+
+  for candidate in "${plain_candidates[@]}"; do
+    if command -v "$candidate" >/dev/null 2>&1; then
+      BROWSER_BIN="$(command -v "$candidate")"
+      BROWSER_MODE="plain"
+      return 0
+    fi
+  done
+
+  BROWSER_BIN=""
+  BROWSER_MODE="none"
+  return 1
+}
+
+# Short-timeout connectivity check so the desktop never hangs when offline.
+is_online() {
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSIL --connect-timeout 3 --max-time 5 "$MUSE_URL" >/dev/null 2>&1
+    return $?
+  elif command -v wget >/dev/null 2>&1; then
+    wget --spider --timeout=4 -q "$MUSE_URL" >/dev/null 2>&1
+    return $?
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 -c "import urllib.request; urllib.request.urlopen('${MUSE_URL}', timeout=4)" >/dev/null 2>&1
+    return $?
+  fi
+  return 1
+}
+
+# Focus an already-open Bugalugs Online window if wmctrl or xdotool is available.
+focus_existing_window() {
+  if [ -z "${DISPLAY:-}" ]; then
+    return 1
+  fi
+
+  local win_id=""
+  if command -v wmctrl >/dev/null 2>&1; then
+    win_id="$(wmctrl -lx 2>/dev/null | awk '
+      BEGIN { IGNORECASE = 1 }
+      /BugalugsOnline|muse\.ai|Bugalugs Online/ { print $1; exit }
+    ')"
+    if [ -n "$win_id" ]; then
+      wmctrl -i -a "$win_id" >/dev/null 2>&1 && return 0
+    fi
+  fi
+
+  if command -v xdotool >/dev/null 2>&1; then
+    win_id="$(xdotool search --class "$WINDOW_CLASS" 2>/dev/null | head -n 1 || true)"
+    if [ -z "$win_id" ]; then
+      win_id="$(xdotool search --name "Bugalugs Online" 2>/dev/null | head -n 1 || true)"
+    fi
+    if [ -n "$win_id" ]; then
+      xdotool windowactivate "$win_id" >/dev/null 2>&1 && return 0
+    fi
+  fi
+
+  return 1
+}
+
+# Launch a URL in the detected browser without blocking the caller.
+launch_url() {
+  local target_url="$1"
+  mkdir -p "$PROFILE_DIR"
+
+  if [ "$BROWSER_MODE" = "app" ]; then
+    nohup "$BROWSER_BIN" \
+      --app="$target_url" \
+      --user-data-dir="$PROFILE_DIR" \
+      --class="$WINDOW_CLASS" \
+      --no-first-run >/dev/null 2>&1 &
+    return 0
+  elif [ "$BROWSER_MODE" = "plain" ]; then
+    nohup "$BROWSER_BIN" "$target_url" >/dev/null 2>&1 &
+    return 0
+  fi
+
+  return 1
+}
+
+# Find the local revenant-agent binary if installed.
+find_local_agent() {
+  if [ -x "/usr/local/bin/revenant-agent" ]; then
+    echo "/usr/local/bin/revenant-agent"
+    return 0
+  elif command -v revenant-agent >/dev/null 2>&1; then
+    command -v revenant-agent
+    return 0
+  fi
+  return 1
+}
+
+# Launch Revenant Local Agent (Offline - Qwen) directly.
+launch_local_agent() {
+  local agent_bin=""
+  if ! agent_bin="$(find_local_agent)"; then
+    echo "Error: revenant-agent is not installed on this system." >&2
+    return 1
+  fi
+  exec "$agent_bin"
+}
+
+# Show honest offline fallback in graphical window and/or terminal.
+show_offline_fallback() {
+  local msg_title="Bugalugs Online (Muse) is unreachable."
+  local msg_body="You appear to be offline or https://muse.ai cannot be reached right now."
+  local msg_honest="Note: Revenant Local Agent (Offline) runs Qwen locally on your Toughbook. It is not Bugalugs in the cloud."
+
+  if { [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; } && [ "$BROWSER_MODE" != "none" ] && [ -f "$OFFLINE_PAGE" ]; then
+    launch_url "file://${OFFLINE_PAGE}"
+    if [ -t 1 ]; then
+      echo "$msg_title"
+      echo "$msg_body"
+      echo "$msg_honest"
+      echo "Opened offline fallback page: $OFFLINE_PAGE"
+      echo "Run 'bugalugs --local' or 'revenant-agent' to use Revenant Local Agent (Offline)."
+    fi
+    return 0
+  fi
+
+  echo "$msg_title"
+  echo "$msg_body"
+  echo "$msg_honest"
+
+  if [ -t 0 ] && [ -t 1 ]; then
+    local reply=""
+    printf "Launch Revenant Local Agent (Offline - Qwen)? [Y/n] "
+    read -r reply || true
+    case "$reply" in
+      ""|y|Y|yes|YES)
+        launch_local_agent
+        ;;
+      *)
+        echo "You can start local mode anytime with: bugalugs --local"
+        return 0
+        ;;
+    esac
+  else
+    echo "Start local mode anytime with: bugalugs --local (or revenant-agent)"
+  fi
+}
+
+print_help() {
+  cat << 'EOF'
+Usage: bugalugs [OPTIONS]
+
+Launch Bugalugs Online (Muse) at https://muse.ai in a dedicated app window.
+If you are offline, Revenant OS falls back cleanly to Revenant Local Agent (Offline).
+
+Options:
+  --status    Print connectivity, browser, profile path, and Tailscale status
+  --offline   Show the offline fallback page/prompt even when online (for testing)
+  --local     Launch Revenant Local Agent (Offline - Qwen) directly
+  -h, --help  Show this help message and exit
+
+Modes and Shortcuts:
+  Bugalugs Online (Muse)         Cloud Muse web app (Super+B)
+  Revenant Local Agent (Offline) Local Qwen model on your Toughbook (Super+M for voice)
+EOF
+}
+
+print_status() {
+  detect_browser || true
+
+  local conn_state="offline"
+  if is_online; then
+    conn_state="online"
+  fi
+
+  local browser_desc="none"
+  if [ "$BROWSER_MODE" = "app" ]; then
+    browser_desc="${BROWSER_BIN} (app-mode)"
+  elif [ "$BROWSER_MODE" = "plain" ]; then
+    browser_desc="${BROWSER_BIN} (plain-fallback)"
+  fi
+
+  local profile_state="not created yet"
+  if [ -d "$PROFILE_DIR" ]; then
+    profile_state="exists"
+  fi
+
+  local focus_tool="none"
+  if command -v wmctrl >/dev/null 2>&1; then
+    focus_tool="wmctrl"
+  elif command -v xdotool >/dev/null 2>&1; then
+    focus_tool="xdotool"
+  fi
+
+  local ts_state="not installed"
+  if command -v tailscale >/dev/null 2>&1; then
+    local ts_ip=""
+    if ts_ip="$(tailscale ip -4 2>/dev/null | head -n 1)" && [ -n "$ts_ip" ]; then
+      ts_state="installed, connected (${ts_ip})"
+    else
+      ts_state="installed, not connected"
+    fi
+  fi
+
+  echo "Bugalugs Online (Muse) Status"
+  echo "  Connectivity : ${conn_state}"
+  echo "  Target URL   : ${MUSE_URL}"
+  echo "  Browser      : ${browser_desc}"
+  echo "  Profile Path : ${PROFILE_DIR} (${profile_state})"
+  echo "  Window Focus : ${focus_tool}"
+  echo "  Tailscale    : ${ts_state}"
+}
+
+main() {
+  local mode="launch"
+
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --help|-h)
+        print_help
+        exit 0
+        ;;
+      --status)
+        mode="status"
+        ;;
+      --offline)
+        mode="offline"
+        ;;
+      --local)
+        mode="local"
+        ;;
+      *)
+        echo "Unknown option: $1" >&2
+        echo "Run 'bugalugs --help' for usage." >&2
+        exit 2
+        ;;
+    esac
+    shift
+  done
+
+  case "$mode" in
+    status)
+      print_status
+      exit 0
+      ;;
+    local)
+      launch_local_agent
+      ;;
+    offline)
+      detect_browser || true
+      show_offline_fallback
+      exit 0
+      ;;
+    launch)
+      detect_browser || true
+      if is_online; then
+        if focus_existing_window; then
+          exit 0
+        fi
+        if [ "$BROWSER_MODE" = "none" ]; then
+          echo "Error: No graphical web browser was found on this system." >&2
+          echo "Install vivaldi-stable, chromium, or firefox, or run 'bugalugs --local' for Revenant Local Agent (Offline)." >&2
+          exit 1
+        fi
+        launch_url "$MUSE_URL"
+      else
+        show_offline_fallback
+      fi
+      ;;
+  esac
+}
+
+main "$@"

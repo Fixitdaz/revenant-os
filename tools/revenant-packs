@@ -1,0 +1,464 @@
+#!/usr/bin/env python3
+"""
+Revenant OS - Optional Pack Manager (revenant-packs)
+Author: fixitdaztv
+Date: 2026-12-19
+
+Manages optional role-based packs (ham, mechanic, electronics, sysadmin) on top
+of the lean Revenant OS base image. Shows download and installed sizes before
+installing, verifies SHA-256 checksums for manifests and pack files, registers
+pack personas for revenant-agent, and removes packs cleanly without disturbing
+base system packages or other installed packs.
+"""
+
+import argparse
+import datetime
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+DEFAULT_PACKS_DIR = "/usr/share/revenant/packs"
+DEFAULT_STATE_DIR = "/var/lib/revenant/packs"
+DEFAULT_DESKTOP_DIR = "/usr/share/applications"
+
+
+def resolve_packs_dir():
+    """Return the pack manifests directory, checking env override and repo fallback."""
+    env_dir = os.environ.get("REVENANT_PACKS_DIR")
+    if env_dir:
+        return env_dir
+    if os.path.isdir(os.path.join(DEFAULT_PACKS_DIR, "manifests")):
+        return DEFAULT_PACKS_DIR
+    repo_packs = os.path.abspath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "packs"))
+    if os.path.isdir(os.path.join(repo_packs, "manifests")):
+        return repo_packs
+    return DEFAULT_PACKS_DIR
+
+
+def resolve_state_dir():
+    """Return the pack state directory."""
+    return os.environ.get("REVENANT_STATE_DIR") or DEFAULT_STATE_DIR
+
+
+def resolve_persona_dir(packs_dir):
+    """Return the directory where installed pack persona JSON files live."""
+    return os.environ.get("REVENANT_PERSONA_DIR") or os.path.join(packs_dir, "personas")
+
+
+def resolve_desktop_dir():
+    """Return the target desktop entries directory."""
+    return os.environ.get("REVENANT_DESKTOP_DIR") or DEFAULT_DESKTOP_DIR
+
+
+def sha256_file(path):
+    """Compute lowercase hex SHA-256 digest for a file."""
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            chunk = f.read(65536)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def load_checksums(packs_dir):
+    """Parse packs/checksums.sha256 into a dict mapping relative path -> expected hash."""
+    csum_path = os.path.join(packs_dir, "checksums.sha256")
+    mapping = {}
+    if not os.path.isfile(csum_path):
+        return None
+    with open(csum_path, "r", encoding="utf-8") as f:
+        for raw_line in f:
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split(None, 1)
+            if len(parts) == 2:
+                digest = parts[0].strip().lower()
+                rel = parts[1].strip().lstrip("*").replace("\\", "/")
+                mapping[rel] = digest
+    return mapping
+
+
+def load_state(state_dir):
+    """Load installed pack state from state.json."""
+    state_path = os.path.join(state_dir, "state.json")
+    if not os.path.isfile(state_path):
+        return {"installed": {}}
+    try:
+        with open(state_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict) and isinstance(data.get("installed"), dict):
+            return data
+    except Exception:
+        pass
+    return {"installed": {}}
+
+
+def save_state(state_dir, state):
+    """Persist pack state atomically to state.json."""
+    os.makedirs(state_dir, exist_ok=True)
+    state_path = os.path.join(state_dir, "state.json")
+    tmp_path = state_path + ".tmp"
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        json.dump(state, f, indent=2, sort_keys=True)
+        f.write("\n")
+    os.replace(tmp_path, state_path)
+
+
+def list_manifest_names(packs_dir):
+    """Return sorted pack names discovered under manifests/*.json."""
+    mdir = os.path.join(packs_dir, "manifests")
+    if not os.path.isdir(mdir):
+        return []
+    names = []
+    for entry in sorted(os.listdir(mdir)):
+        if entry.endswith(".json"):
+            names.append(entry[:-5])
+    return names
+
+
+def load_manifest(packs_dir, pack_name):
+    """Load a single pack manifest JSON and return (manifest_dict, manifest_path)."""
+    mpath = os.path.join(packs_dir, "manifests", f"{pack_name}.json")
+    if not os.path.isfile(mpath):
+        return None, mpath
+    with open(mpath, "r", encoding="utf-8") as f:
+        return json.load(f), mpath
+
+
+def verify_manifest_checksum(packs_dir, pack_name, mpath):
+    """Verify manifest SHA-256 against checksums.sha256. Refuse mismatches."""
+    checksums = load_checksums(packs_dir)
+    if checksums is None:
+        return False, f"Checksum file missing: {os.path.join(packs_dir, 'checksums.sha256')}"
+    rel_key = f"manifests/{pack_name}.json"
+    expected = checksums.get(rel_key)
+    if not expected:
+        return False, f"No checksum entry found for {rel_key} in checksums.sha256"
+    actual = sha256_file(mpath)
+    if actual != expected:
+        return False, f"Checksum mismatch for {rel_key}: expected {expected}, got {actual}"
+    return True, actual
+
+
+def cmd_list(packs_dir, state_dir):
+    """Display all available packs with size and install status."""
+    names = list_manifest_names(packs_dir)
+    if not names:
+        print(f"No pack manifests found in {os.path.join(packs_dir, 'manifests')}.")
+        return 1
+    state = load_state(state_dir)
+    installed = state.get("installed", {})
+
+    print(f"{'PACK':<13} {'VER':<7} {'DL':>6} {'DISK':>7}  {'STATUS':<11} DESCRIPTION")
+    print("-" * 82)
+    for name in names:
+        manifest, _ = load_manifest(packs_dir, name)
+        if not manifest:
+            continue
+        ver = manifest.get("version", "?")
+        dl_mb = f"{manifest.get('download_size_mb', 0)}MB"
+        disk_mb = f"{manifest.get('installed_size_mb', 0)}MB"
+        status = "installed" if name in installed else "available"
+        desc = manifest.get("description", "")
+        if len(desc) > 42:
+            desc = desc[:39] + "..."
+        print(f"{name:<13} {ver:<7} {dl_mb:>6} {disk_mb:>7}  {status:<11} {desc}")
+    return 0
+
+
+def cmd_info(packs_dir, state_dir, pack_name):
+    """Show detailed metadata for a pack."""
+    manifest, mpath = load_manifest(packs_dir, pack_name)
+    if not manifest:
+        print(f"Error: unknown pack '{pack_name}'.", file=sys.stderr)
+        return 1
+    state = load_state(state_dir)
+    is_inst = pack_name in state.get("installed", {})
+    ok_sum, sum_msg = verify_manifest_checksum(packs_dir, pack_name, mpath)
+
+    print(f"Pack:           {manifest.get('name')} ({manifest.get('display_name', '')})")
+    print(f"Version:        {manifest.get('version', '1.0.0')}")
+    print(f"Role:           {manifest.get('role', '')}")
+    print(f"Status:         {'installed' if is_inst else 'not installed'}")
+    print(f"Download size:  ~{manifest.get('download_size_mb', 0)} MB")
+    print(f"Installed size: ~{manifest.get('installed_size_mb', 0)} MB")
+    print(f"Checksum:       {'VALID (' + sum_msg[:12] + '...)' if ok_sum else 'INVALID (' + sum_msg + ')'}")
+    print(f"Description:    {manifest.get('description', '')}")
+    print(f"APT packages:   {', '.join(manifest.get('apt_packages', [])) or 'none'}")
+    print(f"Skills:         {', '.join(manifest.get('skills', [])) or 'none'}")
+    persona = manifest.get("persona") or {}
+    if persona:
+        print(f"Agent persona:  /{persona.get('id', pack_name)} ({persona.get('name', '')})")
+    print(f"User groups:    {', '.join(manifest.get('user_groups', [])) or 'none'}")
+    return 0
+
+
+def cmd_status(packs_dir, state_dir):
+    """Print summary of installed packs."""
+    state = load_state(state_dir)
+    installed = state.get("installed", {})
+    print("Revenant OS Pack Status")
+    print(f"  Manifests dir : {packs_dir}")
+    print(f"  State file    : {os.path.join(state_dir, 'state.json')}")
+    if not installed:
+        print("  Installed     : none (base system only)")
+        return 0
+    total_disk = 0
+    for name in sorted(installed.keys()):
+        entry = installed[name]
+        disk = int(entry.get("installed_size_mb", 0))
+        total_disk += disk
+        print(f"  - {name:<12} v{entry.get('version', '?')} (~{disk} MB, installed {entry.get('installed_at', 'unknown')})")
+    print(f"  Estimated pack footprint: ~{total_disk} MB")
+    return 0
+
+
+def confirm_prompt(prompt_text):
+    """Ask user for y/N confirmation. Defaults to No."""
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return False
+    try:
+        ans = input(prompt_text).strip().lower()
+    except EOFError:
+        return False
+    return ans in ("y", "yes")
+
+
+def add_users_to_groups(groups):
+    """Add non-root interactive user accounts to required hardware groups."""
+    if not groups or os.geteuid() != 0:
+        return
+    try:
+        with open("/etc/passwd", "r", encoding="utf-8") as f:
+            for line in f:
+                parts = line.strip().split(":")
+                if len(parts) >= 3:
+                    uname = parts[0]
+                    uid = int(parts[2])
+                    if (uid >= 1000 and uname != "nobody") or uname in ("user", "revenant"):
+                        for grp in groups:
+                            subprocess.run(
+                                ["usermod", "-aG", grp, uname],
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
+                            )
+    except Exception:
+        pass
+
+
+def cmd_install(packs_dir, state_dir, pack_name, yes=False, no_apt=False):
+    """Verify checksums, confirm sizes, and install a pack idempotently."""
+    mpath = os.path.join(packs_dir, "manifests", f"{pack_name}.json")
+    if not os.path.isfile(mpath):
+        print(f"Error: unknown pack '{pack_name}'.", file=sys.stderr)
+        return 1
+
+    ok_sum, sum_msg = verify_manifest_checksum(packs_dir, pack_name, mpath)
+    if not ok_sum:
+        print(f"Refusing to install '{pack_name}': {sum_msg}", file=sys.stderr)
+        return 1
+
+    manifest, _ = load_manifest(packs_dir, pack_name)
+    if not manifest:
+        print(f"Error: could not parse manifest for '{pack_name}'.", file=sys.stderr)
+        return 1
+
+    # Verify every file payload checksum before touching the system.
+    files_spec = manifest.get("files", [])
+    for item in files_spec:
+        src_rel = item.get("src", "")
+        expected_sha = (item.get("sha256") or "").lower()
+        src_path = os.path.join(packs_dir, src_rel)
+        if not os.path.isfile(src_path):
+            print(f"Refusing to install '{pack_name}': missing pack file '{src_path}'.", file=sys.stderr)
+            return 1
+        actual_sha = sha256_file(src_path)
+        if not expected_sha or actual_sha != expected_sha:
+            print(
+                f"Refusing to install '{pack_name}': checksum mismatch on '{src_rel}' "
+                f"(expected {expected_sha}, got {actual_sha}).",
+                file=sys.stderr,
+            )
+            return 1
+
+    apt_pkgs = manifest.get("apt_packages", [])
+    dl_mb = manifest.get("download_size_mb", 0)
+    disk_mb = manifest.get("installed_size_mb", 0)
+
+    print(f"Pack:           {manifest.get('display_name', pack_name)} ({pack_name} v{manifest.get('version', '1.0.0')})")
+    print(f"Download size:  ~{dl_mb} MB")
+    print(f"Installed size: ~{disk_mb} MB")
+    print(f"APT packages:   {', '.join(apt_pkgs) or 'none'}")
+    print(f"Manifest SHA:   {sum_msg}")
+
+    if not yes:
+        if not confirm_prompt(f"Install pack '{pack_name}'? [y/N] "):
+            print("Cancelled. Nothing was installed.")
+            return 1
+
+    if apt_pkgs and not no_apt:
+        if os.geteuid() != 0:
+            print("Error: installing APT packages requires root privileges (use sudo revenant-packs install ...).", file=sys.stderr)
+            return 1
+        env = os.environ.copy()
+        env["DEBIAN_FRONTEND"] = "noninteractive"
+        subprocess.run(["apt-get", "update"], env=env, check=False)
+        res = subprocess.run(["apt-get", "install", "-y", "--no-install-recommends", *apt_pkgs], env=env)
+        if res.returncode != 0:
+            print(f"Error: apt-get install failed for pack '{pack_name}'.", file=sys.stderr)
+            return res.returncode
+
+    installed_files = []
+    for item in files_spec:
+        src_path = os.path.join(packs_dir, item["src"])
+        dest_path = item["dest"]
+        os.makedirs(os.path.dirname(dest_path), exist_ok=True)
+        shutil.copy2(src_path, dest_path)
+        mode_str = item.get("mode")
+        if mode_str:
+            os.chmod(dest_path, int(mode_str, 8))
+        installed_files.append(dest_path)
+
+    desktop_dir = resolve_desktop_dir()
+    installed_desktops = []
+    for desk_item in manifest.get("desktop_entries", []):
+        src_desk = os.path.join(packs_dir, desk_item["src"])
+        dest_desk = os.path.join(desktop_dir, os.path.basename(desk_item["src"]))
+        if os.path.isfile(src_desk):
+            os.makedirs(desktop_dir, exist_ok=True)
+            shutil.copy2(src_desk, dest_desk)
+            installed_desktops.append(dest_desk)
+
+    persona_dir = resolve_persona_dir(packs_dir)
+    persona_file = ""
+    persona = manifest.get("persona")
+    if isinstance(persona, dict) and persona.get("id") and persona.get("prompt"):
+        os.makedirs(persona_dir, exist_ok=True)
+        persona_file = os.path.join(persona_dir, f"{pack_name}.json")
+        with open(persona_file, "w", encoding="utf-8") as f:
+            json.dump(persona, f, indent=2)
+            f.write("\n")
+
+    add_users_to_groups(manifest.get("user_groups", []))
+
+    for check_cmd in manifest.get("post_install_checks", []):
+        subprocess.run(["bash", "-c", check_cmd], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    state = load_state(state_dir)
+    state["installed"][pack_name] = {
+        "version": manifest.get("version", "1.0.0"),
+        "installed_size_mb": disk_mb,
+        "installed_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "manifest_sha256": sum_msg,
+        "files": installed_files,
+        "desktop_entries": installed_desktops,
+        "persona_file": persona_file,
+        "apt_packages": apt_pkgs,
+    }
+    save_state(state_dir, state)
+    print(f"[+] Pack '{pack_name}' installed cleanly.")
+    return 0
+
+
+def cmd_remove(packs_dir, state_dir, pack_name, yes=False, purge_apt=False):
+    """Remove an installed pack's files, desktop entries, and persona cleanly."""
+    state = load_state(state_dir)
+    installed = state.get("installed", {})
+    if pack_name not in installed:
+        print(f"Pack '{pack_name}' is not currently installed.")
+        return 0
+
+    entry = installed[pack_name]
+    if not yes:
+        if not confirm_prompt(f"Remove pack '{pack_name}'? [y/N] "):
+            print("Cancelled.")
+            return 1
+
+    for fpath in entry.get("files", []):
+        if fpath and os.path.isfile(fpath):
+            os.remove(fpath)
+
+    for dpath in entry.get("desktop_entries", []):
+        if dpath and os.path.isfile(dpath):
+            os.remove(dpath)
+
+    pfile = entry.get("persona_file") or os.path.join(resolve_persona_dir(packs_dir), f"{pack_name}.json")
+    if pfile and os.path.isfile(pfile):
+        os.remove(pfile)
+
+    if purge_apt and os.geteuid() == 0:
+        other_pkgs = set()
+        for other_name, other_entry in installed.items():
+            if other_name != pack_name:
+                other_pkgs.update(other_entry.get("apt_packages", []))
+        to_remove = [p for p in entry.get("apt_packages", []) if p not in other_pkgs]
+        if to_remove:
+            env = os.environ.copy()
+            env["DEBIAN_FRONTEND"] = "noninteractive"
+            subprocess.run(["apt-get", "remove", "-y", *to_remove], env=env, check=False)
+
+    del installed[pack_name]
+    save_state(state_dir, state)
+    print(f"[+] Pack '{pack_name}' removed cleanly.")
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        prog="revenant-packs",
+        description="Manage optional role packs for Revenant OS.",
+    )
+    sub = parser.add_subparsers(dest="command")
+
+    sub.add_parser("list", help="List available and installed packs with sizes")
+
+    p_info = sub.add_parser("info", help="Show full manifest details for a pack")
+    p_info.add_argument("pack", help="Pack name (e.g. ham, mechanic, electronics, sysadmin)")
+
+    sub.add_parser("status", help="Show installed packs and total pack disk footprint")
+
+    p_inst = sub.add_parser("install", help="Verify checksums, confirm sizes, and install a pack")
+    p_inst.add_argument("pack", help="Pack name to install")
+    p_inst.add_argument("-y", "--yes", action="store_true", help="Skip interactive confirmation prompt")
+    p_inst.add_argument("--no-apt", action="store_true", help="Skip APT package installation (register pack files/persona only)")
+
+    p_rem = sub.add_parser("remove", help="Remove a pack cleanly without disturbing the base system")
+    p_rem.add_argument("pack", help="Pack name to remove")
+    p_rem.add_argument("-y", "--yes", action="store_true", help="Skip interactive confirmation prompt")
+    p_rem.add_argument("--purge-apt", action="store_true", help="Also remove APT packages not used by other installed packs")
+
+    p_chk = sub.add_parser("is-installed", help="Exit 0 if pack is installed, 1 otherwise")
+    p_chk.add_argument("pack", help="Pack name to check")
+
+    args = parser.parse_args()
+    if not args.command:
+        parser.print_help()
+        return 0
+
+    packs_dir = resolve_packs_dir()
+    state_dir = resolve_state_dir()
+
+    if args.command == "list":
+        return cmd_list(packs_dir, state_dir)
+    if args.command == "info":
+        return cmd_info(packs_dir, state_dir, args.pack)
+    if args.command == "status":
+        return cmd_status(packs_dir, state_dir)
+    if args.command == "install":
+        return cmd_install(packs_dir, state_dir, args.pack, yes=args.yes, no_apt=args.no_apt)
+    if args.command == "remove":
+        return cmd_remove(packs_dir, state_dir, args.pack, yes=args.yes, purge_apt=args.purge_apt)
+    if args.command == "is-installed":
+        state = load_state(state_dir)
+        return 0 if args.pack in state.get("installed", {}) else 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

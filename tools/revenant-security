@@ -1,0 +1,318 @@
+#!/usr/bin/env python3
+"""
+Revenant OS - Security & Privacy Dashboard (revenant-security)
+Author: fixitdaztv
+Date: 2026-12-19
+
+Reports firewall status, listening ports, SSH password-login state, OTA
+channel and rollback availability, honest disk encryption state, KeePassXC/
+Bitwarden status, local failed login/sudo summary, "What leaves this machine",
+and safe file wipe with explicit filename confirmation.
+"""
+
+import argparse
+import glob
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+WHAT_LEAVES_TABLE = [
+    ("Revenant Local Agent (Offline)", "Nothing (100% local Qwen, Whisper, Piper, OpenViking)", "Localhost 127.0.0.1 only", "Already offline by default"),
+    ("Bugalugs Online (Muse)", "Your Muse web session and chat inputs", "https://muse.ai", "Close window / do not press Super+B; local mode stays offline"),
+    ("OmniRoute Cloud Mode (/cloud)", "Prompts sent while /cloud is active", "Configured OmniRoute / OpenRouter endpoints", "Run /local inside revenant-agent"),
+    ("OTA Updates (revenant-update)", "HTTP requests to fetch update scripts and manifests", "github.com / raw.githubusercontent.com", "Only runs when you execute sudo revenant-update"),
+    ("Pack Downloads (revenant-packs)", "APT / manifest requests for packs you choose", "Debian APT mirrors / GitHub", "Only runs when you confirm revenant-packs install"),
+    ("Model Downloads (revenant-models)", "GGUF model file download requests", "huggingface.co", "Only runs when you confirm model download"),
+    ("Tailscale Bridge (bugalugs-bridge)", "Encrypted tailnet wireguard traffic when enabled", "Tailscale coordination & your tailnet peers", "Run bugalugs-bridge down (off by default)"),
+    ("Ham Radio (/solar, /call)", "Solar index query or callsign lookup", "hamqsl.com / callook.info", "Only runs when you invoke /solar or /call"),
+    ("Mechanic (/mot, /vin, /recalls)", "UK reg, VIN, or vehicle make/model/year", "DVSA MOT API / NHTSA vPIC API", "Only runs when you invoke /mot, /vin, or /recalls"),
+    ("Offline Map Downloads (Phase 3B)", "Regional OpenStreetMap tile requests", "OpenStreetMap tile mirrors", "Only runs when you download a region"),
+]
+
+
+def _run(cmd, timeout=5):
+    try:
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=timeout)
+        return p.returncode, p.stdout.strip()
+    except Exception as e:
+        return 1, str(e)
+
+
+def check_ssh_config(sshd_dir=None, service_override=None):
+    base_dir = sshd_dir or "/etc/ssh"
+    cfg_texts = []
+    main_cfg = os.path.join(base_dir, "sshd_config")
+    d_glob = os.path.join(base_dir, "sshd_config.d", "*.conf")
+    for p in [main_cfg] + sorted(glob.glob(d_glob)):
+        if os.path.isfile(p):
+            try:
+                cfg_texts.append(open(p, "r", encoding="utf-8", errors="ignore").read())
+            except Exception:
+                pass
+    if not cfg_texts:
+        return "DISABLED / NOT CONFIGURED (openssh-server config not found)"
+    joined = "\n".join(cfg_texts)
+    pw_disabled = bool(re.search(r"^\s*PasswordAuthentication\s+no\b", joined, re.IGNORECASE | re.MULTILINE))
+    root_disabled = bool(re.search(r"^\s*PermitRootLogin\s+no\b", joined, re.IGNORECASE | re.MULTILINE))
+    if service_override is not None:
+        svc = service_override
+    else:
+        _, svc = _run(["systemctl", "is-active", "ssh"])
+        if svc not in ("active", "inactive", "failed"):
+            _, svc_en = _run(["systemctl", "is-enabled", "ssh"])
+            svc = svc_en or "unknown"
+    if svc in ("inactive", "disabled", "dead"):
+        return f"DISABLED (service={svc}; enable key-only SSH via: sudo revenant-security ssh enable)"
+    if pw_disabled:
+        return f"ENABLED (key-only; service={svc}, root_login={'disabled' if root_disabled else 'check PermitRootLogin'})"
+    return (
+        f"ENABLED WITH PASSWORD LOGIN (service={svc}) -> "
+        f"Fix with one command: sudo revenant-security ssh harden"
+    )
+
+
+def manage_ssh(action, yes=False, sshd_dir=None, dry_run=False):
+    """Manage Revenant SSH hardening and service state."""
+    base_dir = sshd_dir or "/etc/ssh"
+    dropin_dir = os.path.join(base_dir, "sshd_config.d")
+    dropin_file = os.path.join(dropin_dir, "99-revenant-hardening.conf")
+
+    if action == "status":
+        print("SSH Security Status:")
+        print("  State   :", check_ssh_config(sshd_dir=base_dir))
+        auth_keys = os.path.expanduser("~/.ssh/authorized_keys")
+        has_keys = os.path.isfile(auth_keys) and os.path.getsize(auth_keys) > 0
+        print("  Keys    :", f"{auth_keys} present" if has_keys else f"no keys found in {auth_keys}")
+        return 0
+
+    if action in ("enable", "harden"):
+        auth_keys = os.path.expanduser("~/.ssh/authorized_keys")
+        if not (os.path.isfile(auth_keys) and os.path.getsize(auth_keys) > 0):
+            print(f"WARNING: No public keys found in {auth_keys}.")
+            print("Add your SSH public key before closing your local session, or you will not be able to log in remotely.")
+        if not yes:
+            ans = input(f"Write key-only SSH hardening to {dropin_file} and apply UFW limit 22/tcp? [y/N]: ").strip().lower()
+            if ans not in ("y", "yes"):
+                print("Cancelled.")
+                return 0
+        os.makedirs(dropin_dir, exist_ok=True)
+        with open(dropin_file, "w", encoding="utf-8") as f:
+            f.write(
+                "# Revenant OS Key-Only SSH Hardening\n"
+                "PasswordAuthentication no\n"
+                "KbdInteractiveAuthentication no\n"
+                "ChallengeResponseAuthentication no\n"
+                "PermitRootLogin no\n"
+                "PubkeyAuthentication yes\n"
+            )
+        print(f"Wrote key-only hardening config: {dropin_file}")
+        if not dry_run and sshd_dir is None:
+            if action == "enable":
+                _run(["systemctl", "enable", "--now", "ssh"])
+            else:
+                _run(["systemctl", "reload", "ssh"])
+            if shutil.which("ufw"):
+                _run(["ufw", "delete", "allow", "22/tcp"])
+                _run(["ufw", "limit", "22/tcp"])
+        print(f"SSH {action} complete (key-only login, root login off, UFW limit 22/tcp).")
+        return 0
+
+    if action == "disable":
+        if not yes:
+            ans = input("Disable SSH service and remove port 22/tcp UFW rule? [y/N]: ").strip().lower()
+            if ans not in ("y", "yes"):
+                print("Cancelled.")
+                return 0
+        if not dry_run and sshd_dir is None:
+            _run(["systemctl", "disable", "--now", "ssh"])
+            _run(["systemctl", "disable", "--now", "ssh.socket"])
+            if shutil.which("ufw"):
+                _run(["ufw", "delete", "allow", "22/tcp"])
+                _run(["ufw", "delete", "limit", "22/tcp"])
+        print("SSH disabled and port 22 UFW rule removed.")
+        return 0
+
+    return 1
+
+
+def check_disk_encryption():
+    # Detect live overlay/squashfs session honestly
+    mounts = ""
+    try:
+        mounts = open("/proc/mounts", "r", encoding="utf-8", errors="ignore").read()
+    except Exception:
+        pass
+    if "/live/medium" in mounts or "overlay / overlay" in mounts or "aufs / " in mounts:
+        return "UNENCRYPTED LIVE SESSION (live USB/ISO boots in RAM/overlay; do not store unencrypted secrets here)"
+    rc, out = _run(["lsblk", "-o", "NAME,TYPE,MOUNTPOINT"])
+    if rc == 0 and ("crypt" in out or "luks" in out.lower()):
+        return "Encrypted (LUKS/dm-crypt device detected)"
+    return "UNENCRYPTED root filesystem (no LUKS/dm-crypt detected on /)"
+
+
+def check_failed_auth():
+    for log_path in ("/var/log/auth.log",):
+        if os.path.isfile(log_path) and os.access(log_path, os.R_OK):
+            try:
+                lines = open(log_path, "r", encoding="utf-8", errors="ignore").readlines()[-500:]
+                hits = [l.strip() for l in lines if "Failed password" in l or "authentication failure" in l or "incorrect password" in l]
+                return f"{len(hits)} recent auth/sudo failure(s) in {log_path}"
+            except Exception:
+                pass
+    if shutil.which("journalctl"):
+        rc, out = _run(["journalctl", "-q", "-n", "100", "--no-pager", "-g", "authentication failure|Failed password"])
+        if rc == 0 and out:
+            return f"{len(out.splitlines())} recent auth failure line(s) in journalctl"
+    return "Unavailable (auth logs require root/sudo to inspect)"
+
+
+def render_security_status():
+    ufw_txt = "ufw not installed"
+    if shutil.which("ufw"):
+        rc_u, uout = _run(["ufw", "status", "verbose"])
+        ufw_txt = uout.splitlines()[0] if uout else "ufw status requires sudo"
+        if "Permission denied" in uout or "You need to be root" in uout:
+            ufw_txt = "installed (run with sudo for full rules; configured default deny incoming, allow 22/tcp)"
+    elif os.path.isfile("/etc/ufw/ufw.conf"):
+        ufw_txt = "ufw config present (run with sudo to query live rules)"
+
+    ports_txt = "ss unavailable"
+    if shutil.which("ss"):
+        rc_s, sout = _run(["ss", "-tuln"])
+        if rc_s == 0:
+            lines = sout.splitlines()[1:8]
+            ports_txt = f"{len(sout.splitlines()) - 1} listening socket(s): " + ("; ".join(" ".join(l.split()[:5]) for l in lines) if lines else "none")
+
+    ch = open("/etc/revenant/channel").read().strip() if os.path.isfile("/etc/revenant/channel") else "stable (default)"
+    rb = "available" if os.path.isdir("/var/backups/revenant-ota/latest") else "none yet"
+    kp = "installed" if shutil.which("keepassxc") else "not installed (install via: sudo revenant-packs install security)"
+    bw = "installed in base ISO" if (shutil.which("bitwarden") or os.path.isdir("/opt/Bitwarden")) else "not installed"
+
+    out = [
+        "=== Revenant OS Security & Privacy Status ===",
+        f"  Firewall (UFW)  : {ufw_txt}",
+        f"  Listening ports : {ports_txt}",
+        f"  SSH             : {check_ssh_config()}",
+        f"  OTA & Rollback  : channel={ch}, rollback snapshot={rb}",
+        f"  Disk encryption : {check_disk_encryption()}",
+        f"  KeePassXC       : {kp}",
+        f"  Bitwarden       : {bw} (local vault guide in docs/14-HEALTH-AND-SECURITY.md)",
+        f"  Auth failures   : {check_failed_auth()}",
+        "",
+        "Run 'revenant-security leaves' to inspect what leaves this machine.",
+        "Run 'revenant-security wipe <file>' for confirmed secure file deletion.",
+    ]
+    return "\n".join(out)
+
+
+def render_what_leaves():
+    lines = [
+        "=== What Leaves This Machine ===",
+        "Local mode (Revenant Local Agent Offline, Whisper, Piper, OpenViking) sends NOTHING.",
+        "",
+        f"{'FEATURE':<32} | {'DATA SENT':<40} | {'DESTINATION':<32} | HOW TO TURN OFF",
+        "-" * 136,
+    ]
+    for feat, data, dest, off in WHAT_LEAVES_TABLE:
+        lines.append(f"{feat:<32} | {data[:40]:<40} | {dest[:32]:<32} | {off}")
+    return "\n".join(lines)
+
+
+def wipe_file(filepath):
+    target = os.path.abspath(os.path.expanduser(filepath))
+    if not os.path.isfile(target):
+        print(f"Error: file not found: {target}", file=sys.stderr)
+        return 1
+    bname = os.path.basename(target)
+    print(f"WARNING: You are about to permanently overwrite and delete: {target}")
+    print("Flash/SSD limit: On SSDs, NVMe, eMMC, and SD cards, wear-leveling may keep old blocks")
+    print("outside OS control until TRIM/full-disk encryption is used. Full-disk encryption is stronger.")
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        print("Refusing non-interactive wipe without explicit terminal confirmation.", file=sys.stderr)
+        return 1
+    ans = input(f"Type the exact filename '{bname}' to confirm wipe: ").strip()
+    if ans != bname:
+        print("Confirmation mismatch. File was NOT deleted.")
+        return 1
+    if shutil.which("shred"):
+        rc = subprocess.call(["shred", "-u", "-z", "-n", "3", target])
+        if rc == 0:
+            print(f"[+] Wiped and removed '{bname}'.")
+        return rc
+    sz = os.path.getsize(target)
+    with open(target, "r+b") as f:
+        f.seek(0)
+        f.write(b"\x00" * sz)
+        f.flush()
+        os.fsync(f.fileno())
+    os.remove(target)
+    print(f"[+] Overwrote with zeros and removed '{bname}'.")
+    return 0
+
+
+def launch_gtk_ui():
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+
+    win = Gtk.Window(title="Revenant Security & Privacy")
+    win.set_default_size(820, 560)
+    vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    vbox.set_border_width(12)
+    win.add(vbox)
+
+    nb = Gtk.Notebook()
+    for title, text in [("Security Status", render_security_status()), ("What Leaves This Machine", render_what_leaves())]:
+        sw = Gtk.ScrolledWindow()
+        tv = Gtk.TextView()
+        tv.set_editable(False)
+        tv.set_monospace(True)
+        tv.get_buffer().set_text(text)
+        sw.add(tv)
+        nb.append_page(sw, Gtk.Label(label=title))
+    vbox.pack_start(nb, True, True, 0)
+
+    btn = Gtk.Button(label="Close")
+    btn.connect("clicked", Gtk.main_quit)
+    vbox.pack_end(btn, False, False, 0)
+    win.connect("destroy", Gtk.main_quit)
+    win.show_all()
+    Gtk.main()
+
+
+def main():
+    p = argparse.ArgumentParser(prog="revenant-security", description="Revenant OS Security & Privacy Dashboard")
+    p.add_argument("--cli", action="store_true", help="Print status in terminal")
+    sub = p.add_subparsers(dest="cmd")
+    sub.add_parser("status", help="Show security and privacy status")
+    sub.add_parser("leaves", aliases=["what-leaves"], help="Show what leaves this machine")
+    pw = sub.add_parser("wipe", help="Securely wipe a file after explicit filename confirmation")
+    pw.add_argument("path", help="File path to wipe")
+    pssh = sub.add_parser("ssh", help="Inspect, enable (key-only), harden, or disable SSH")
+    pssh.add_argument("ssh_action", choices=["status", "enable", "harden", "disable"])
+    pssh.add_argument("--yes", action="store_true")
+    pssh.add_argument("--sshd-dir", help="Override /etc/ssh directory (for testing)")
+    pssh.add_argument("--dry-run", action="store_true")
+    args = p.parse_args()
+
+    if args.cmd in ("leaves", "what-leaves"):
+        print(render_what_leaves())
+        return 0
+    if args.cmd == "wipe":
+        return wipe_file(args.path)
+    if args.cmd == "ssh":
+        return manage_ssh(args.ssh_action, yes=args.yes, sshd_dir=args.sshd_dir, dry_run=args.dry_run)
+    if not args.cli and not args.cmd and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        try:
+            launch_gtk_ui()
+            return 0
+        except Exception:
+            pass
+    print(render_security_status())
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

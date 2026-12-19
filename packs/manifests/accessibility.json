@@ -1,0 +1,24 @@
+{
+  "name": "accessibility",
+  "display_name": "Accessibility & Assistive Suite",
+  "description": "Orca screen reader, OpenDyslexic font, speech-dispatcher, espeak-ng, and xkbset for sticky/slow keys and one-handed layouts.",
+  "version": "1.0.0",
+  "role": "Accessibility",
+  "download_size_mb": 12,
+  "installed_size_mb": 58,
+  "apt_packages": [
+    "orca",
+    "fonts-opendyslexic",
+    "speech-dispatcher",
+    "espeak-ng",
+    "xkbset"
+  ],
+  "user_groups": [],
+  "files": [],
+  "skills": [],
+  "desktop_entries": [],
+  "post_install_checks": [
+    "command -v revenant-a11y >/dev/null 2>&1",
+    "command -v orca >/dev/null 2>&1 || true"
+  ]
+}

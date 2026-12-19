@@ -74,11 +74,83 @@ for arg in "$@"; do
         exit 1
       fi
       echo -e "${YELLOW}[*] Rolling back Revenant OS to previous OTA snapshot...${RESET}"
-      for bin_name in revenant-agent ai revenant-update; do
+      for bin_name in revenant-agent ai revenant-update bugalugs bugalugs-bridge revenant-packs revenant-first-run revenant-bench revenant-health revenant-security revenant-models bugalugs-handoff-init revenant-field revenant-a11y revenant-backup revenant-bugreport revenant-verify revenant-sbom revenant-build-record; do
         if [ -f "$BACKUP_DIR/$bin_name" ]; then
           cp -f "$BACKUP_DIR/$bin_name" "/usr/local/bin/$bin_name"
-          chmod +x "/usr/local/bin/$bin_name"
+          chmod 0755 "/usr/local/bin/$bin_name"
           echo -e "${GREEN}[✓] Restored /usr/local/bin/$bin_name${RESET}"
+        elif [ -f "$BACKUP_DIR/absent_${bin_name//-/_}" ]; then
+          rm -f "/usr/local/bin/$bin_name"
+          echo -e "${GREEN}[✓] Removed newly added /usr/local/bin/$bin_name${RESET}"
+        fi
+      done
+      if [ -f "$BACKUP_DIR/bugalugs-offline.html" ]; then
+        mkdir -p /usr/share/revenant
+        cp -f "$BACKUP_DIR/bugalugs-offline.html" /usr/share/revenant/bugalugs-offline.html
+        echo -e "${GREEN}[✓] Restored /usr/share/revenant/bugalugs-offline.html${RESET}"
+      elif [ -f "$BACKUP_DIR/absent_bugalugs_offline" ]; then
+        rm -f /usr/share/revenant/bugalugs-offline.html
+        echo -e "${GREEN}[✓] Removed newly added /usr/share/revenant/bugalugs-offline.html${RESET}"
+      fi
+      if [ -f "$BACKUP_DIR/bugalugs-online.desktop" ]; then
+        mkdir -p /usr/share/applications
+        cp -f "$BACKUP_DIR/bugalugs-online.desktop" /usr/share/applications/bugalugs-online.desktop
+        echo -e "${GREEN}[✓] Restored /usr/share/applications/bugalugs-online.desktop${RESET}"
+      elif [ -f "$BACKUP_DIR/absent_bugalugs_desktop" ]; then
+        rm -f /usr/share/applications/bugalugs-online.desktop
+        rm -f /etc/skel/Desktop/Bugalugs_Online.desktop /root/Desktop/Bugalugs_Online.desktop /home/*/Desktop/Bugalugs_Online.desktop 2>/dev/null || true
+        echo -e "${GREEN}[✓] Removed newly added Bugalugs Online desktop entries${RESET}"
+      fi
+      if [ -f "$BACKUP_DIR/revenant-first-run.desktop" ]; then
+        mkdir -p /usr/share/applications
+        cp -f "$BACKUP_DIR/revenant-first-run.desktop" /usr/share/applications/revenant-first-run.desktop
+      elif [ -f "$BACKUP_DIR/absent_first_run_desktop" ]; then
+        rm -f /usr/share/applications/revenant-first-run.desktop
+      fi
+      if [ -f "$BACKUP_DIR/revenant-first-run-autostart.desktop" ]; then
+        mkdir -p /etc/xdg/autostart
+        cp -f "$BACKUP_DIR/revenant-first-run-autostart.desktop" /etc/xdg/autostart/revenant-first-run.desktop
+      elif [ -f "$BACKUP_DIR/absent_first_run_autostart" ]; then
+        rm -f /etc/xdg/autostart/revenant-first-run.desktop
+      fi
+      if [ -d "$BACKUP_DIR/packs_dir" ]; then
+        rm -rf /usr/share/revenant/packs
+        mkdir -p /usr/share/revenant
+        cp -a "$BACKUP_DIR/packs_dir" /usr/share/revenant/packs
+        echo -e "${GREEN}[✓] Restored /usr/share/revenant/packs${RESET}"
+      elif [ -f "$BACKUP_DIR/absent_packs_dir" ]; then
+        rm -rf /usr/share/revenant/packs
+        echo -e "${GREEN}[✓] Removed newly added /usr/share/revenant/packs${RESET}"
+      fi
+      if [ -f "$BACKUP_DIR/packs_state.json" ]; then
+        mkdir -p /var/lib/revenant/packs
+        cp -f "$BACKUP_DIR/packs_state.json" /var/lib/revenant/packs/state.json
+        echo -e "${GREEN}[✓] Restored /var/lib/revenant/packs/state.json${RESET}"
+      elif [ -f "$BACKUP_DIR/absent_packs_state" ]; then
+        rm -f /var/lib/revenant/packs/state.json
+      fi
+      if [ -f "$BACKUP_DIR/parts_db.json" ]; then
+        mkdir -p /usr/share/revenant/electronics
+        cp -f "$BACKUP_DIR/parts_db.json" /usr/share/revenant/electronics/parts_db.json
+      elif [ -f "$BACKUP_DIR/absent_parts_db" ]; then
+        rm -f /usr/share/revenant/electronics/parts_db.json
+      fi
+      if [ -f "$BACKUP_DIR/revenant-health.desktop" ]; then
+        cp -f "$BACKUP_DIR/revenant-health.desktop" /usr/share/applications/revenant-health.desktop
+      elif [ -f "$BACKUP_DIR/absent_health_desktop" ]; then
+        rm -f /usr/share/applications/revenant-health.desktop
+      fi
+      if [ -f "$BACKUP_DIR/revenant-security.desktop" ]; then
+        cp -f "$BACKUP_DIR/revenant-security.desktop" /usr/share/applications/revenant-security.desktop
+      elif [ -f "$BACKUP_DIR/absent_security_desktop" ]; then
+        rm -f /usr/share/applications/revenant-security.desktop
+      fi
+      for doc_name in 09-BUGALUGS-ONLINE.md 10-BETA-ROADMAP.md 11-PACKS.md 12-FIRST-RUN.md 13-ELECTRONICS-BENCH.md 14-HEALTH-AND-SECURITY.md 15-FIELD-TOOLS.md 16-ACCESSIBILITY.md 17-BACKUP-AND-RESCUE.md 18-RELEASE-ENGINEERING.md 19-VM-TEST-CHECKLIST.md 20-RELEASE-PLAN.md; do
+        if [ -f "$BACKUP_DIR/$doc_name" ]; then
+          mkdir -p /usr/local/share/doc/revenant-os
+          cp -f "$BACKUP_DIR/$doc_name" "/usr/local/share/doc/revenant-os/$doc_name"
+        elif [ -f "$BACKUP_DIR/absent_doc_${doc_name}" ]; then
+          rm -f "/usr/local/share/doc/revenant-os/$doc_name"
         fi
       done
       if [ -f "$BACKUP_DIR/version.json" ]; then
@@ -112,29 +184,137 @@ if [ "$CHANNEL" = "beta" ]; then
   TARGET_BRANCH="beta"
 fi
 
-RAW_BASE="https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/$TARGET_BRANCH"
-RAW_FALLBACK="https://github.com/$REPO_OWNER/$REPO_NAME/raw/$TARGET_BRANCH"
+RAW_BASE="${REVENANT_RAW_BASE_OVERRIDE:-https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/$TARGET_BRANCH}"
+RAW_FALLBACK="${REVENANT_RAW_FALLBACK_OVERRIDE:-https://github.com/$REPO_OWNER/$REPO_NAME/raw/$TARGET_BRANCH}"
+REPO_ROOT_LOCAL="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd || true)"
+
+OTA_SUMS_FILE="$(mktemp /tmp/revenant-ota-sums.XXXXXX)"
+trap 'rm -f "$OTA_SUMS_FILE"' EXIT
+OTA_VERIFIED_OK=0
+OTA_VERIFY_FAILED=0
+OTA_FAILED_FILES=""
+
+atomic_curl_download() {
+  local url="$1"
+  local dest="$2"
+  local resume="${3:-no}"
+  local part_file="${dest}.part"
+  mkdir -p "$(dirname "$dest")"
+  local rc=1
+  if [ "$resume" = "resume" ]; then
+    curl -fsSL -C - --connect-timeout 10 "$url" -o "$part_file" 2>/dev/null && rc=0 || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      rm -f "$part_file"
+      curl -fsSL --connect-timeout 10 "$url" -o "$part_file" 2>/dev/null && rc=0 || rc=$?
+    fi
+  else
+    rm -f "$part_file"
+    curl -fsSL --connect-timeout 10 "$url" -o "$part_file" 2>/dev/null && rc=0 || rc=$?
+  fi
+  if [ "$rc" -eq 0 ] && [ -s "$part_file" ]; then
+    mv -f "$part_file" "$dest"
+    chmod 0644 "$dest" 2>/dev/null || true
+    return 0
+  fi
+  rm -f "$part_file"
+  return 1
+}
+
+fetch_ota_sums() {
+  local sig_tmp="${OTA_SUMS_FILE}.minisig"
+  local pubkey="${REVENANT_MINISIGN_PUBKEY:-/etc/revenant/minisign.pub}"
+  rm -f "$sig_tmp"
+  if [ -n "${REVENANT_OTA_SUMS_OVERRIDE:-}" ] && [ -f "${REVENANT_OTA_SUMS_OVERRIDE}" ]; then
+    cp -f "$REVENANT_OTA_SUMS_OVERRIDE" "$OTA_SUMS_FILE"
+    [ -f "${REVENANT_OTA_SUMS_OVERRIDE}.minisig" ] && cp -f "${REVENANT_OTA_SUMS_OVERRIDE}.minisig" "$sig_tmp"
+  elif [ -n "$REPO_ROOT_LOCAL" ] && [ -f "$REPO_ROOT_LOCAL/OTA-SHA256SUMS" ] && [ -z "${REVENANT_RAW_BASE_OVERRIDE:-}" ]; then
+    cp -f "$REPO_ROOT_LOCAL/OTA-SHA256SUMS" "$OTA_SUMS_FILE"
+    [ -f "$REPO_ROOT_LOCAL/OTA-SHA256SUMS.minisig" ] && cp -f "$REPO_ROOT_LOCAL/OTA-SHA256SUMS.minisig" "$sig_tmp"
+  elif curl -fsSL -H "Cache-Control: no-cache" --connect-timeout 8 "$RAW_BASE/OTA-SHA256SUMS" -o "$OTA_SUMS_FILE" 2>/dev/null || \
+       curl -fsSL -L -H "Cache-Control: no-cache" --connect-timeout 8 "$RAW_FALLBACK/OTA-SHA256SUMS" -o "$OTA_SUMS_FILE" 2>/dev/null; then
+    curl -fsSL -H "Cache-Control: no-cache" --connect-timeout 5 "$RAW_BASE/OTA-SHA256SUMS.minisig" -o "$sig_tmp" 2>/dev/null || rm -f "$sig_tmp"
+  else
+    return 1
+  fi
+  [ -s "$OTA_SUMS_FILE" ] || return 1
+  if [ -s "$sig_tmp" ]; then
+    local pinned_pubkey="RWT3xUijARr0+hTnVZLHmZtvEYyZgBtM2Wo0Z+/slml4Iqs4F0kC5CLd"
+    if [ -z "${REVENANT_MINISIGN_PUBKEY:-}" ]; then
+      if [ ! -f "$pubkey" ] || grep -q "PLACEHOLDER" "$pubkey" 2>/dev/null; then
+        mkdir -p "$(dirname "$pubkey")"
+        printf 'untrusted comment: Revenant OS Release Public Key\n%s\n' "$pinned_pubkey" > "$pubkey"
+        chmod 0644 "$pubkey"
+        echo -e "${GREEN}[✓] Installed Revenant OS release public key to $pubkey.${RESET}"
+      fi
+      if ! command -v minisign >/dev/null 2>&1; then
+        echo -e "${CYAN}[*] Installing minisign (~17 KB) for signature verification...${RESET}"
+        apt-get update -qq >/dev/null 2>&1 || true
+        apt-get install -y --no-install-recommends minisign >/dev/null 2>&1 || true
+      fi
+    fi
+    if [ ! -f "$pubkey" ] || grep -q "PLACEHOLDER" "$pubkey" 2>/dev/null || ! command -v minisign >/dev/null 2>&1; then
+      echo -e "${RED}[!] OTA-SHA256SUMS.minisig is present but cannot be verified (missing minisign or release public key). Refusing update.${RESET}" >&2
+      rm -f "$OTA_SUMS_FILE" "$sig_tmp"
+      return 1
+    fi
+    if ! minisign -Vm "$OTA_SUMS_FILE" -p "$pubkey" >/dev/null 2>&1; then
+      echo -e "${RED}[!] Detached minisign signature FAILED for OTA-SHA256SUMS! Refusing update.${RESET}" >&2
+      rm -f "$OTA_SUMS_FILE" "$sig_tmp"
+      return 1
+    fi
+    echo -e "${GREEN}[✓] Signature status: VERIFIED (OTA-SHA256SUMS.minisig).${RESET}"
+  else
+    echo -e "${YELLOW}[!] Signature status: UNSIGNED (no OTA-SHA256SUMS.minisig published yet; SHA-256 manifest only).${RESET}"
+  fi
+  return 0
+}
+
+verify_sha256_from_manifest() {
+  local rel_path="$1"
+  local file_path="$2"
+  if [ ! -s "$OTA_SUMS_FILE" ]; then
+    return 2
+  fi
+  local expected
+  expected=$(awk -v p="$rel_path" '$2 == p || $2 == ("*" p) {print tolower($1); exit}' "$OTA_SUMS_FILE" 2>/dev/null || true)
+  if [ -z "$expected" ]; then
+    return 2
+  fi
+  local actual
+  actual=$(sha256sum "$file_path" | awk '{print tolower($1)}')
+  if [ "$actual" = "$expected" ]; then
+    return 0
+  fi
+  echo -e "${RED}[!] SHA-256 mismatch for $rel_path! Expected $expected, got $actual. Refusing unverified file.${RESET}" >&2
+  return 1
+}
 
 echo -e "${CYAN}[*] Testing internet connectivity...${RESET}"
-if ! curl -s --head --connect-timeout 5 https://github.com >/dev/null; then
+if [ -z "${REVENANT_SKIP_NET_CHECK:-}" ] && ! curl -s --head --connect-timeout 5 https://github.com >/dev/null; then
   echo -e "${RED}[!] Internet connection failed. Please connect to a network and try again.${RESET}"
   exit 1
 fi
 echo -e "${GREEN}[✓] Online connection verified.${RESET}"
 
-# Self-update check: ensure the OTA updater script is always running the latest version from GitHub
+fetch_ota_sums || echo -e "${YELLOW}[!] OTA-SHA256SUMS unavailable; self-update will be refused until checksum manifest is reachable.${RESET}"
+
+# Self-update check: verify downloaded updater against OTA-SHA256SUMS before installing or executing
 if [ "$REVENANT_UPDATED" != "1" ]; then
   echo -e "${CYAN}[*] Checking for latest OTA updater script from GitHub...${RESET}"
   TMP_UPDATER=$(mktemp /tmp/revenant-update.XXXXXX)
   if curl -fsSL -H "Cache-Control: no-cache" --connect-timeout 5 "$RAW_BASE/tools/revenant-update" -o "$TMP_UPDATER" 2>/dev/null || \
      curl -fsSL -L -H "Cache-Control: no-cache" --connect-timeout 5 "$RAW_FALLBACK/tools/revenant-update" -o "$TMP_UPDATER" 2>/dev/null; then
     if [ -s "$TMP_UPDATER" ] && ! cmp -s "$TMP_UPDATER" "/usr/local/bin/revenant-update" 2>/dev/null; then
-      cp "$TMP_UPDATER" /usr/local/bin/revenant-update
-      chmod +x /usr/local/bin/revenant-update
-      rm -f "$TMP_UPDATER"
-      echo -e "${GREEN}[✓] OTA updater updated itself to latest release. Re-executing...${RESET}"
-      export REVENANT_UPDATED=1
-      exec /usr/local/bin/revenant-update "$@"
+      if verify_sha256_from_manifest "tools/revenant-update" "$TMP_UPDATER"; then
+        mv -f "$TMP_UPDATER" /usr/local/bin/revenant-update
+        chmod 0755 /usr/local/bin/revenant-update
+        chown root:root /usr/local/bin/revenant-update 2>/dev/null || true
+        echo -e "${GREEN}[✓] OTA updater verified (SHA-256) and updated. Re-executing...${RESET}"
+        export REVENANT_UPDATED=1
+        exec /usr/local/bin/revenant-update "$@"
+      else
+        echo -e "${RED}[!] Self-update refused: tools/revenant-update failed SHA-256 verification. Keeping existing updater.${RESET}" >&2
+      fi
     fi
   fi
   rm -f "$TMP_UPDATER"
@@ -185,11 +365,66 @@ fi
 
 # Snapshot current binaries and version manifest for offline rollback (--rollback)
 OTA_BACKUP_DIR="/var/backups/revenant-ota/latest"
+rm -rf "$OTA_BACKUP_DIR"
 mkdir -p "$OTA_BACKUP_DIR"
 chmod 700 /var/backups/revenant-ota
-for bin_name in revenant-agent ai revenant-update; do
+for bin_name in revenant-agent ai revenant-update bugalugs bugalugs-bridge revenant-packs revenant-first-run revenant-bench revenant-health revenant-security revenant-models bugalugs-handoff-init revenant-field revenant-a11y revenant-backup revenant-bugreport revenant-verify revenant-sbom revenant-build-record; do
   if [ -f "/usr/local/bin/$bin_name" ]; then
     cp -f "/usr/local/bin/$bin_name" "$OTA_BACKUP_DIR/$bin_name"
+  else
+    touch "$OTA_BACKUP_DIR/absent_${bin_name//-/_}"
+  fi
+done
+if [ -f /usr/share/revenant/bugalugs-offline.html ]; then
+  cp -f /usr/share/revenant/bugalugs-offline.html "$OTA_BACKUP_DIR/bugalugs-offline.html"
+else
+  touch "$OTA_BACKUP_DIR/absent_bugalugs_offline"
+fi
+if [ -f /usr/share/applications/bugalugs-online.desktop ]; then
+  cp -f /usr/share/applications/bugalugs-online.desktop "$OTA_BACKUP_DIR/bugalugs-online.desktop"
+else
+  touch "$OTA_BACKUP_DIR/absent_bugalugs_desktop"
+fi
+if [ -f /usr/share/applications/revenant-first-run.desktop ]; then
+  cp -f /usr/share/applications/revenant-first-run.desktop "$OTA_BACKUP_DIR/revenant-first-run.desktop"
+else
+  touch "$OTA_BACKUP_DIR/absent_first_run_desktop"
+fi
+if [ -f /etc/xdg/autostart/revenant-first-run.desktop ]; then
+  cp -f /etc/xdg/autostart/revenant-first-run.desktop "$OTA_BACKUP_DIR/revenant-first-run-autostart.desktop"
+else
+  touch "$OTA_BACKUP_DIR/absent_first_run_autostart"
+fi
+if [ -d /usr/share/revenant/packs ]; then
+  cp -a /usr/share/revenant/packs "$OTA_BACKUP_DIR/packs_dir"
+else
+  touch "$OTA_BACKUP_DIR/absent_packs_dir"
+fi
+if [ -f /var/lib/revenant/packs/state.json ]; then
+  cp -f /var/lib/revenant/packs/state.json "$OTA_BACKUP_DIR/packs_state.json"
+else
+  touch "$OTA_BACKUP_DIR/absent_packs_state"
+fi
+if [ -f /usr/share/revenant/electronics/parts_db.json ]; then
+  cp -f /usr/share/revenant/electronics/parts_db.json "$OTA_BACKUP_DIR/parts_db.json"
+else
+  touch "$OTA_BACKUP_DIR/absent_parts_db"
+fi
+if [ -f /usr/share/applications/revenant-health.desktop ]; then
+  cp -f /usr/share/applications/revenant-health.desktop "$OTA_BACKUP_DIR/revenant-health.desktop"
+else
+  touch "$OTA_BACKUP_DIR/absent_health_desktop"
+fi
+if [ -f /usr/share/applications/revenant-security.desktop ]; then
+  cp -f /usr/share/applications/revenant-security.desktop "$OTA_BACKUP_DIR/revenant-security.desktop"
+else
+  touch "$OTA_BACKUP_DIR/absent_security_desktop"
+fi
+for doc_name in 09-BUGALUGS-ONLINE.md 10-BETA-ROADMAP.md 11-PACKS.md 12-FIRST-RUN.md 13-ELECTRONICS-BENCH.md 14-HEALTH-AND-SECURITY.md 15-FIELD-TOOLS.md 16-ACCESSIBILITY.md 17-BACKUP-AND-RESCUE.md 18-RELEASE-ENGINEERING.md 19-VM-TEST-CHECKLIST.md 20-RELEASE-PLAN.md; do
+  if [ -f "/usr/local/share/doc/revenant-os/$doc_name" ]; then
+    cp -f "/usr/local/share/doc/revenant-os/$doc_name" "$OTA_BACKUP_DIR/$doc_name"
+  else
+    touch "$OTA_BACKUP_DIR/absent_doc_${doc_name}"
   fi
 done
 if [ -f "$LOCAL_VERSION_FILE" ]; then
@@ -242,21 +477,10 @@ rm -f /etc/lightdm/lightdm-gtk-greeter.conf.d/*debian*.conf 2>/dev/null || true
 rm -f /usr/share/lightdm/lightdm-gtk-greeter.conf.d/*debian*.conf 2>/dev/null || true
 rm -f /etc/lightdm/lightdm-gtk-greeter.conf.d/01-revenant.conf 2>/dev/null || true
 
-# Download or install Revenant wallpaper & boot splash if missing
-if [ ! -f /usr/share/backgrounds/revenant_bootsplash.png ] || [ "$FORCE" = true ]; then
-  curl -fsSL -o /usr/share/backgrounds/revenant_bootsplash.png \
-    "https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/$TARGET_BRANCH/revenant_bootsplash.png" 2>/dev/null || true
-fi
-if [ ! -f /usr/share/backgrounds/revenant_wallpaper.jpg ] || [ "$FORCE" = true ]; then
-  curl -fsSL -o /usr/share/backgrounds/revenant_wallpaper.jpg \
-    "https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/$TARGET_BRANCH/revenant_wallpaper.jpg" 2>/dev/null || true
-fi
-
-# Deploy Revenant "R" Logo & Avatar for LightDM login box
-if [ ! -f /usr/share/icons/revenant-logo.png ] || [ "$FORCE" = true ]; then
-  curl -fsSL -o /usr/share/icons/revenant-logo.png \
-    "https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/$TARGET_BRANCH/revenant_logo.png" 2>/dev/null || true
-fi
+# Download or install Revenant wallpaper, boot splash & logo via checksum-verified sync
+sync_bugalugs_asset "revenant_bootsplash.png" "/usr/share/backgrounds/revenant_bootsplash.png" "0644" || true
+sync_bugalugs_asset "revenant_wallpaper.jpg" "/usr/share/backgrounds/revenant_wallpaper.jpg" "0644" || true
+sync_bugalugs_asset "revenant_logo.png" "/usr/share/icons/revenant-logo.png" "0644" || true
 
 # Fallback base64 generation of Revenant "R" logo if download was empty
 if [ ! -s /usr/share/icons/revenant-logo.png ]; then
@@ -406,8 +630,7 @@ mkdir -p /opt/llama.cpp /opt/models
 if [ ! -f /opt/llama.cpp/llama-server ] || [ "$FORCE" = true ]; then
   echo -e "${CYAN}  -> Downloading static llama-server binary...${RESET}"
   mkdir -p /tmp/llama_bin
-  curl -fsSL -o /tmp/llama_bin/llama-server.tar.gz https://github.com/ggerganov/llama.cpp/releases/download/b10816/llama-b10816-bin-ubuntu-x64.tar.gz || true
-  if [ -f /tmp/llama_bin/llama-server.tar.gz ]; then
+  if atomic_curl_download "https://github.com/ggerganov/llama.cpp/releases/download/b10816/llama-b10816-bin-ubuntu-x64.tar.gz" /tmp/llama_bin/llama-server.tar.gz resume; then
     tar -xzf /tmp/llama_bin/llama-server.tar.gz -C /tmp/llama_bin/ || true
     find /tmp/llama_bin -name "llama-server" -exec cp {} /opt/llama.cpp/llama-server \; || true
     chmod +x /opt/llama.cpp/llama-server || true
@@ -415,22 +638,46 @@ if [ ! -f /opt/llama.cpp/llama-server ] || [ "$FORCE" = true ]; then
   fi
 fi
 
-if [ ! -f /opt/models/qwen2.5-coder-3b-instruct-q4_k_m.gguf ] || [ "$FORCE" = true ]; then
-  echo -e "${CYAN}  -> Downloading Qwen2.5-Coder-3B (Q4_K_M GGUF, ~2.1GB)...${RESET}"
-  mkdir -p /opt/models
-  if curl -L --progress-bar -o /opt/models/qwen2.5-coder-3b-instruct-q4_k_m.gguf \
-    https://huggingface.co/Qwen/Qwen2.5-Coder-3B-Instruct-GGUF/resolve/main/qwen2.5-coder-3b-instruct-q4_k_m.gguf; then
-    echo -e "${GREEN}[✓] Qwen2.5-Coder-3B model downloaded successfully.${RESET}"
+# Model download gating: respect installed RAM and saved first-run preference.
+# Existing 3B models are always preserved. Never download a 2.1 GB model silently.
+RAM_MB="${REVENANT_SIMULATE_RAM_MB:-$(awk '/MemTotal:/ {printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || echo 4096)}"
+MODEL_PREF=""
+if [ -f /etc/revenant/model_preference ]; then
+  MODEL_PREF="$(tr -d '[:space:]' < /etc/revenant/model_preference 2>/dev/null || true)"
+fi
+if [ -f /opt/models/qwen2.5-coder-3b-instruct-q4_k_m.gguf ]; then
+  echo -e "${GREEN}[✓] Existing Qwen2.5-Coder-3B model preserved.${RESET}"
+elif [ "$RAM_MB" -lt 6144 ]; then
+  echo -e "${CYAN}[*] RAM gating (${RAM_MB} MB < 6144 MB): keeping Qwen2.5-Coder-1.5B; skipping 3B download.${RESET}"
+else
+  DOWNLOAD_3B=false
+  if [ "$MODEL_PREF" = "3b" ]; then
+    DOWNLOAD_3B=true
+  elif [ -t 0 ] && [ -t 1 ]; then
+    echo -e "${CYAN}[*] Detected ${RAM_MB} MB RAM (>= 6144 MB). Optional Qwen2.5-Coder-3B download is ~2.1 GB.${RESET}"
+    printf "Download Qwen2.5-Coder-3B now? [y/N] "
+    read -r ans_3b || true
+    case "$ans_3b" in
+      y|Y|yes|YES) DOWNLOAD_3B=true ;;
+    esac
   else
-    echo -e "${YELLOW}[!] Download of 3B model did not finish; preserving existing model.${RESET}"
+    echo -e "${CYAN}[*] RAM >= 6144 MB (${RAM_MB} MB), but no interactive confirmation or saved '3b' preference; keeping 1.5B.${RESET}"
+  fi
+  if [ "$DOWNLOAD_3B" = true ]; then
+    echo -e "${CYAN}  -> Downloading Qwen2.5-Coder-3B (Q4_K_M GGUF, ~2.1GB, resumable)...${RESET}"
+    mkdir -p /opt/models
+    if atomic_curl_download "https://huggingface.co/Qwen/Qwen2.5-Coder-3B-Instruct-GGUF/resolve/main/qwen2.5-coder-3b-instruct-q4_k_m.gguf" /opt/models/qwen2.5-coder-3b-instruct-q4_k_m.gguf resume; then
+      echo -e "${GREEN}[✓] Qwen2.5-Coder-3B model downloaded successfully.${RESET}"
+    else
+      echo -e "${YELLOW}[!] Download of 3B model did not finish; preserving existing model (.part kept for resume).${RESET}"
+    fi
   fi
 fi
 
-# Fallback: if 3B is missing, ensure 1.5B is available
+# Fallback: if neither 3B nor 1.5B exists, ensure 1.5B is available
 if [ ! -f /opt/models/qwen2.5-coder-3b-instruct-q4_k_m.gguf ] && [ ! -f /opt/models/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf ]; then
-  echo -e "${CYAN}  -> Downloading Qwen2.5-Coder-1.5B fallback (~1.04GB)...${RESET}"
-  curl -L --progress-bar -o /opt/models/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf \
-    https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF/resolve/main/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf || true
+  echo -e "${CYAN}  -> Downloading Qwen2.5-Coder-1.5B (~1.04GB, resumable)...${RESET}"
+  atomic_curl_download "https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF/resolve/main/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf" /opt/models/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf resume || true
 fi
 
 cat << 'SVCEOF' > /etc/systemd/system/llama-server.service
@@ -442,7 +689,7 @@ StartLimitBurst=0
 [Service]
 Type=simple
 Environment=LD_LIBRARY_PATH=/opt/llama.cpp
-ExecStart=/bin/bash -c 'MODEL=/opt/models/qwen2.5-coder-3b-instruct-q4_k_m.gguf; [ -f "$MODEL" ] || MODEL=/opt/models/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf; exec /opt/llama.cpp/llama-server --model "$MODEL" --alias qwen2.5-coder-3b-instruct --alias qwen2.5-coder-1.5b-instruct --alias default --host 127.0.0.1 --port 8080 --ctx-size 4096 --threads 2 -np 1 -sps 0 --repeat-penalty 1.20 --repeat-last-n 128 --presence-penalty 0.1 --n-gpu-layers 0'
+ExecStart=/bin/bash -c 'PREF=$(cat /etc/revenant/model_preference 2>/dev/null | tr -d "[:space:]"); if [ "$PREF" = "1.5b" ] && [ -f /opt/models/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf ]; then MODEL=/opt/models/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf; elif [ -f /opt/models/qwen2.5-coder-3b-instruct-q4_k_m.gguf ]; then MODEL=/opt/models/qwen2.5-coder-3b-instruct-q4_k_m.gguf; else MODEL=/opt/models/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf; fi; exec /opt/llama.cpp/llama-server --model "$MODEL" --alias qwen2.5-coder-3b-instruct --alias qwen2.5-coder-1.5b-instruct --alias default --host 127.0.0.1 --port 8080 --ctx-size 4096 --threads 2 -np 1 -sps 0 --repeat-penalty 1.20 --repeat-last-n 128 --presence-penalty 0.1 --n-gpu-layers 0'
 Restart=always
 RestartSec=5
 User=root
@@ -723,7 +970,7 @@ cat << 'AGENT_EOF' > /usr/local/bin/revenant-agent
 # Engines: Local (Qwen 2.5 Coder 3B) & OmniRoute/Cloud API (/cloud, /local)
 # Hardware: Toughbook CF-52 Mic Boost, Whisper STT, Piper TTS & Telemetry
 # ==============================================================================
-import sys, os, json, re, math, urllib.request, urllib.error, urllib.parse, html, sqlite3, xml.etree.ElementTree as ET, subprocess, glob, time, signal, atexit, shutil, select
+import sys, os, json, re, math, difflib, shlex, urllib.request, urllib.error, urllib.parse, html, sqlite3, xml.etree.ElementTree as ET, subprocess, glob, time, signal, atexit, shutil, select
 
 try:
     import termios, tty
@@ -788,13 +1035,17 @@ Provide step-by-step, highly practical diagnostic procedures."""
         "name": "Electronics Specialist",
         "color": MAGENTA,
         "prompt": """You are the Revenant OS Electronics Diagnostic Specialist on a Panasonic Toughbook.
-You specialize in circuit troubleshooting, board-level repair, semiconductor testing (MOSFETs, diodes, transistors, voltage regulators), multimeter/oscilloscope test points, schematic analysis, soldering/rework guidance, and microcontroller firmware (Arduino, ESP32, STM32, PIC).
+You specialize in circuit troubleshooting, board-level repair, semiconductor testing, multimeter/oscilloscope test points, and microcontroller firmware.
+IMPORTANT RULES:
+1. Never do resistor/capacitor/Ohm's law/divider/LED/trace arithmetic in your head when /usr/local/bin/revenant-bench is available; run or cite the deterministic calculator.
+2. Always cite your component source type: [curated database], [user datasheet index: filename page N], or [pattern decode].
+3. Never guess pinouts, SMD markings, or absolute maximum ratings. If a part is not in the curated database or user datasheet index, say so plainly.
 You can inspect and flash hardware using:
-- [EXEC: bash_command] to run commands (e.g. lsusb, dmesg, minicom, avrdude, esptool)
-- [READ: filepath] to inspect pinouts or datasheets
+- [EXEC: revenant-bench ...] or [EXEC: bash_command] (lsusb, dmesg, picocom, avrdude, esptool)
+- [READ: filepath] to inspect pinouts, notes, or datasheets
 - [WRITE: filepath | content] to write firmware or notes
-- [FETCH: https://url] to fetch component datasheets or pinouts when in Cloud mode
-Provide clear, safe, component-level diagnostic steps and pinout details."""
+- [FETCH: https://url] to fetch datasheets when in Cloud mode
+Provide clear, safe, component-level diagnostic steps."""
     },
     "sysadmin": {
         "name": "Linux Systems Administrator",
@@ -827,6 +1078,31 @@ Provide accurate, practical RF, antenna, and operating guidance."""
 }
 
 CONFIG_DIR = os.path.expanduser("~/.revenant")
+PACK_PERSONAS_DIR = os.environ.get("REVENANT_PERSONA_DIR", "/usr/share/revenant/packs/personas")
+
+
+def load_pack_personas():
+    """Load optional pack-registered personas without overriding built-in personas."""
+    if not os.path.isdir(PACK_PERSONAS_DIR):
+        return
+    for fname in sorted(os.listdir(PACK_PERSONAS_DIR)):
+        if not fname.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(PACK_PERSONAS_DIR, fname), "r", encoding="utf-8") as f:
+                pdata = json.load(f)
+            pid = (pdata.get("id") or "").strip().lower()
+            if pid and pid not in PERSONAS and pdata.get("prompt"):
+                PERSONAS[pid] = {
+                    "name": pdata.get("name", pid.title()),
+                    "color": pdata.get("color", CYAN),
+                    "prompt": pdata["prompt"],
+                }
+        except Exception:
+            pass
+
+
+load_pack_personas()
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
 CLOUD_CONF_PATH = os.path.join(CONFIG_DIR, "cloud.conf")
 MEMORY_FALLBACK_PATH = os.path.join(CONFIG_DIR, "agent_memory.json")
@@ -895,6 +1171,7 @@ app_cfg = load_config()
 VOICE_ENABLED = app_cfg.get("voice_enabled", False)
 KAMIKAZE_MODE = app_cfg.get("kamikaze_mode", False)
 HANDSFREE_MODE = False
+BENCH_MODE = False
 mic_requested = False
 current_mode = app_cfg.get("default_mode", "general")
 current_engine = app_cfg.get("default_engine", "local")
@@ -1335,9 +1612,10 @@ def create_keybindings():
             selected_text = data.text if data else ""
             if selected_text:
                 set_system_clipboard(selected_text)
-            else:
-                if buf.text:
-                    set_system_clipboard(buf.text)
+            elif buf.text:
+                set_system_clipboard(buf.text)
+            elif BENCH_MODE:
+                event.app.exit(exception=KeyboardInterrupt())
 
         @kb.add('c-v')
         def _paste(event):
@@ -2266,7 +2544,7 @@ def print_banner():
     print(f"{CYAN}Tip:      Tag files inline with @/path/to/file or press <Super>+M for voice.{RESET}\n")
 
 def run_agent_loop(initial_prompt=None, initial_mic=False):
-    global VOICE_ENABLED, KAMIKAZE_MODE, HANDSFREE_MODE, mic_requested, current_mode, current_engine, app_cfg
+    global VOICE_ENABLED, KAMIKAZE_MODE, HANDSFREE_MODE, BENCH_MODE, mic_requested, current_mode, current_engine, app_cfg
 
     # Ensure OmniRoute is stopped cleanly on exit to preserve Toughbook RAM
     atexit.register(lambda: stop_omniroute(announce=False))
@@ -2291,11 +2569,23 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
         '/charm', '/charm config', '/charm fetch',
         '/solar', '/grid', '/dist', '/band', '/call', '/qso', '/qso list', '/rig',
         '/cloud', '/cloud start', '/cloud stop', '/cloud free', '/cloud models', '/cloud model', '/cloud config', '/local',
+        '/bugalugs', '/bugalugs status', '/bugalugs outbox',
+        '/health', '/security', '/security leaves', '/models', '/models list', '/models benchmark',
+    '/field', '/a11y', '/backup', '/bugreport', '/verify',
+        '/packs', '/packs list', '/packs status', '/wizard',
+        '/bench', '/bench status', '/bench help', '/ohms', '/resistor', '/smd', '/cap', '/divider', '/led', '/trace',
+        '/serial', '/usb', '/part', '/chip', '/component', '/pinout', '/smdmark',
+        '/formulas', '/datasheet', '/datasheet add', '/datasheet search', '/datasheet list',
+        '/note', '/note add', '/note list', '/note search', '/note export',
         '/remember', '/recall', '/compact', '/save', '/load', '/sessions',
         '/skills', '/skill', '/fetch',
         '/voice', '/voice on', '/voice off', '/mute', '/unmute',
         '/mic', '/talk', '/listen', '/clear', '/sysinfo', '/hw', '/diag', '/help', 'exit', 'quit'
     ]
+    for pid in PERSONAS:
+        pcmd = f"/{pid}"
+        if pcmd not in slash_commands:
+            slash_commands.append(pcmd)
 
     session = None
     if PROMPT_TOOLKIT_AVAILABLE:
@@ -2314,6 +2604,133 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             )
         except Exception:
             session = None
+
+    bench_completer = None
+    if PROMPT_TOOLKIT_AVAILABLE:
+        bench_words = [
+            'cap', 'resistor', 'smd', 'ohms', 'divider', 'led', 'series-parallel',
+            'trace', 'db', 'freq', 'reactance', 'battery',
+            'part', 'chip', 'component', 'pinout', 'smdmark', 'formulas',
+            'serial list', 'serial monitor', 'usb list',
+            'note add', 'note list', 'note search', 'note export',
+            'datasheet add', 'datasheet search', 'datasheet list', 'datasheet remove',
+            'bench status', 'bench help', 'status', 'help', 'exit', 'quit'
+        ]
+        parts_db_file = os.environ.get("REVENANT_PARTS_DB", "/usr/share/revenant/electronics/parts_db.json")
+        if os.path.isfile(parts_db_file):
+            try:
+                with open(parts_db_file, "r", encoding="utf-8") as pf:
+                    pdata = json.load(pf)
+                for p_entry in pdata.get("parts", []):
+                    pname = p_entry.get("part")
+                    if pname:
+                        bench_words.append(pname)
+                        bench_words.append(f"part {pname}")
+            except Exception:
+                pass
+        bench_completer = WordCompleter(bench_words, ignore_case=True, sentence=True)
+
+    BENCH_CMDS = {
+        'cap', 'resistor', 'smd', 'ohms', 'divider', 'led', 'series-parallel',
+        'trace', 'db', 'freq', 'reactance', 'battery',
+        'part', 'chip', 'component', 'pinout', 'smdmark', 'formulas',
+        'serial', 'usb', 'note', 'datasheet'
+    }
+
+    def get_bench_bin():
+        return "/usr/local/bin/revenant-bench" if os.path.exists("/usr/local/bin/revenant-bench") else shutil.which("revenant-bench")
+
+    def print_bench_banner():
+        print(f"\n{MAGENTA}{BOLD}=== Revenant Electronics Bench Mode (Deterministic Tools) ==={RESET}")
+        print(f"{DIM}Type bare commands without a slash: cap 102 | resistor red red brown gold | smd 472{RESET}")
+        print(f"{DIM}  ohms 12V 20mA | divider 12V 10k 10k | led 5V 2V 20mA | part NE555 | smdmark A7{RESET}")
+        print(f"{DIM}  formulas 555 | serial list | usb list | note add <text> | datasheet search <term>{RESET}")
+        print(f"{CYAN}Commands: /bench help (full list) | /bench status | exit / quit / Ctrl+C to leave bench mode{RESET}\n")
+
+    def print_bench_help():
+        print(f"\n{MAGENTA}{BOLD}Bench Mode Commands (no slash needed inside bench>):{RESET}")
+        print(f"  {BOLD}cap 102 | cap 100n | cap --reverse 100nF{RESET}  Capacitor codes & unit conversions")
+        print(f"  {BOLD}resistor red red brown gold | resistor 4k7{RESET}  4/5/6-band colour code")
+        print(f"  {BOLD}smd 472 | smd 01C | smd 4R7{RESET}                SMD & EIA-96 resistor codes")
+        print(f"  {BOLD}ohms 12V 20mA | ohms --v 12 --r 470{RESET}        Ohm's law & power")
+        print(f"  {BOLD}divider 12V 10k 10k | divider --vin 12 --vout 3.3{RESET} Voltage divider & E24 pairs")
+        print(f"  {BOLD}led 5V 2V 20mA{RESET}                             LED series resistor & wattage margin")
+        print(f"  {BOLD}series-parallel | trace | db | freq | reactance | battery{RESET} Bench calculators")
+        print(f"  {BOLD}part NE555 | chip LM358 | pinout 7805 | smdmark A7{RESET} Component & SMD DB lookup")
+        print(f"  {BOLD}formulas [topic]{RESET}                           Searchable formulas reference")
+        print(f"  {BOLD}serial list | serial monitor <port> | usb list{RESET} Hardware port inspection")
+        print(f"  {BOLD}datasheet add|search|list | note add|list|search|export{RESET} PDFs & bench notes")
+        print(f"  {BOLD}bench status | exit | quit | Ctrl+C{RESET}        Status or return to agent prompt\n")
+
+    def print_bench_status(active_flag):
+        pack_status = "not installed"
+        packs_bin = "/usr/local/bin/revenant-packs" if os.path.exists("/usr/local/bin/revenant-packs") else shutil.which("revenant-packs")
+        if packs_bin:
+            rc = subprocess.run([packs_bin, "is-installed", "electronics"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+            pack_status = "installed" if rc == 0 else "not installed"
+        ser_ports = sorted(glob.glob("/dev/ttyUSB*") + glob.glob("/dev/ttyACM*") + glob.glob("/dev/ttyS*"))
+        ds_count = 0
+        ds_db = os.environ.get("REVENANT_DATASHEETS_DB") or os.path.expanduser("~/.revenant/datasheets.db")
+        if os.path.isfile(ds_db):
+            try:
+                conn = sqlite3.connect(ds_db)
+                ds_count = conn.execute("SELECT COUNT(*) FROM ds_meta").fetchone()[0]
+                conn.close()
+            except Exception:
+                ds_count = 0
+        print(f"\n{CYAN}{BOLD}Electronics Bench Status:{RESET}")
+        print(f"  Bench mode       : {'ACTIVE (bench>)' if active_flag else 'inactive'}")
+        print(f"  Electronics pack : {pack_status}")
+        print(f"  Serial devices   : {', '.join(ser_ports) if ser_ports else 'none detected'}")
+        print(f"  Datasheet index  : {ds_count} datasheet(s) indexed\n")
+
+    def execute_bench_line(raw_line, in_bench_mode=False):
+        try:
+            tokens = shlex.split(raw_line.strip())
+        except ValueError:
+            tokens = raw_line.strip().split()
+        if not tokens:
+            return
+        head = tokens[0].lower().lstrip('/')
+        rest = tokens[1:]
+        if head == "bench":
+            if not rest:
+                print_bench_help()
+                return
+            head = rest[0].lower().lstrip('/')
+            rest = rest[1:]
+        if head in ("help", "?", "-h", "--help"):
+            print_bench_help()
+            return
+        if head == "status":
+            print_bench_status(in_bench_mode)
+            return
+
+        alias_map = {"chip": "part", "component": "part", "pinout": "part"}
+        subcmd = alias_map.get(head, head)
+        if subcmd not in BENCH_CMDS:
+            if in_bench_mode:
+                matches = difflib.get_close_matches(subcmd, sorted(BENCH_CMDS), n=3, cutoff=0.4)
+                print(f"\n{YELLOW}[!] Unknown bench command: '{tokens[0]}'{RESET}")
+                if matches:
+                    print(f"{DIM}    Did you mean: {', '.join(matches)}{RESET}")
+                print(f"{DIM}    Run 'bench help' for deterministic bench commands.{RESET}")
+                if '?' in raw_line or len(tokens) >= 3:
+                    print(f"{CYAN}    Need AI explanation? Type 'exit' to leave bench mode and ask the Electronics persona (Revenant Local Agent).{RESET}")
+                print()
+            return
+
+        bench_bin = get_bench_bin()
+        if not bench_bin:
+            print(f"\n{YELLOW}[!] /usr/local/bin/revenant-bench is not installed yet. Run 'sudo revenant-update' to install it.{RESET}\n")
+            return
+        if subcmd in ("serial", "usb", "datasheet", "note") and not rest:
+            rest = ["list"]
+        try:
+            res = subprocess.run([bench_bin, subcmd, *rest], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
+            print(f"\n{CYAN}{res.stdout.strip()}{RESET}\n")
+        except Exception as e:
+            print(f"\n{RED}[!] Bench tool error: {e}{RESET}\n")
 
     pending_user_input = initial_prompt
     prefill_input = ""
@@ -2350,17 +2767,24 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
         else:
             try:
                 if session is not None:
-                    prompt_html = HTML(f"<b><ansigreen>{current_mode}</ansigreen></b> ❯ ")
-                    if current_mode == "mechanic":
-                        prompt_html = HTML(f"<b><ansiyellow>{current_mode}</ansiyellow></b> ❯ ")
-                    elif current_mode == "electronics":
-                        prompt_html = HTML(f"<b><ansimagenta>{current_mode}</ansimagenta></b> ❯ ")
-                    elif current_mode == "general":
-                        prompt_html = HTML(f"<b><ansicyan>{current_mode}</ansicyan></b> ❯ ")
-                    user_input = session.prompt(prompt_html, default=prefill_input).strip()
+                    if BENCH_MODE:
+                        prompt_html = HTML("<b><ansimagenta>bench&gt;</ansimagenta></b> ")
+                        user_input = session.prompt(prompt_html, default=prefill_input, completer=bench_completer).strip()
+                    else:
+                        prompt_html = HTML(f"<b><ansigreen>{current_mode}</ansigreen></b> ❯ ")
+                        if current_mode == "mechanic":
+                            prompt_html = HTML(f"<b><ansiyellow>{current_mode}</ansiyellow></b> ❯ ")
+                        elif current_mode == "electronics":
+                            prompt_html = HTML(f"<b><ansimagenta>{current_mode}</ansimagenta></b> ❯ ")
+                        elif current_mode == "general":
+                            prompt_html = HTML(f"<b><ansicyan>{current_mode}</ansicyan></b> ❯ ")
+                        user_input = session.prompt(prompt_html, default=prefill_input).strip()
                     prefill_input = ""
                 else:
-                    user_input = input(f"{col}{BOLD}{current_mode} ❯ {RESET}").strip()
+                    if BENCH_MODE:
+                        user_input = input(f"{MAGENTA}{BOLD}bench> {RESET}").strip()
+                    else:
+                        user_input = input(f"{col}{BOLD}{current_mode} ❯ {RESET}").strip()
                     prefill_input = ""
             except (VoiceTrigger, InterruptedError):
                 mic_requested = False
@@ -2371,9 +2795,17 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
                     mic_requested = False
                     handle_mic_input()
                     continue
+                if BENCH_MODE:
+                    BENCH_MODE = False
+                    print(f"\n{YELLOW}[✓] Left bench mode. Back to {current_mode} prompt.{RESET}\n")
+                    continue
                 print(f"\n{DIM}(Ctrl+C: Copy | Press Ctrl+Q or type exit to quit){RESET}")
                 continue
             except EOFError:
+                if BENCH_MODE:
+                    BENCH_MODE = False
+                    print(f"\n{YELLOW}[✓] Left bench mode. Back to {current_mode} prompt.{RESET}\n")
+                    continue
                 print(f"\n{YELLOW}Exiting Revenant Agent. Goodbye!{RESET}")
                 break
 
@@ -2381,6 +2813,14 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             continue
 
         cmd_lower = user_input.lower()
+        if BENCH_MODE:
+            if cmd_lower in ('exit', 'quit', '/exit', '/quit', ':q'):
+                BENCH_MODE = False
+                print(f"\n{YELLOW}[✓] Left bench mode. Back to {current_mode} prompt.{RESET}\n")
+                continue
+            execute_bench_line(user_input, in_bench_mode=True)
+            continue
+
         if cmd_lower in ('exit', 'quit', ':q'):
             stop_omniroute(announce=False)
             print(f"\n{YELLOW}Exiting Revenant Agent. Goodbye!{RESET}")
@@ -2823,15 +3263,181 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             history = [{"role": "system", "content": PERSONAS[current_mode]["prompt"]}]
             print(f"{GREEN}[✓] Conversation context reset.{RESET}\n")
             continue
-        elif cmd_lower in ('/sysinfo', '/hw'):
-            print(f"\n{CYAN}{BOLD}Toughbook Hardware & Serial Diagnostics:{RESET}")
-            print(run_hardware_sweep())
-            print()
+        elif cmd_lower in ('/sysinfo', '/hw', '/health'):
+            health_bin = "/usr/local/bin/revenant-health" if os.path.exists("/usr/local/bin/revenant-health") else shutil.which("revenant-health")
+            if health_bin:
+                res = subprocess.run([health_bin, "--cli"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=15)
+                print(f"\n{CYAN}{res.stdout.strip()}{RESET}\n")
+            else:
+                print(f"\n{CYAN}{BOLD}Toughbook Hardware & Serial Diagnostics:{RESET}")
+                print(run_hardware_sweep())
+                print()
+            continue
+        elif cmd_lower == '/security' or cmd_lower.startswith('/security '):
+            sec_bin = "/usr/local/bin/revenant-security" if os.path.exists("/usr/local/bin/revenant-security") else shutil.which("revenant-security")
+            if not sec_bin:
+                print(f"\n{YELLOW}[!] /usr/local/bin/revenant-security is not installed yet. Run 'sudo revenant-update' to install it.{RESET}\n")
+                continue
+            sub_args = shlex.split(user_input[9:].strip()) if user_input[9:].strip() else ["--cli"]
+            if sub_args and sub_args[0] == "wipe":
+                subprocess.run([sec_bin, *sub_args])
+            else:
+                res = subprocess.run([sec_bin, *sub_args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=15)
+                print(f"\n{CYAN}{res.stdout.strip()}{RESET}\n")
+            continue
+        elif cmd_lower == '/models' or cmd_lower.startswith('/models '):
+            mod_bin = "/usr/local/bin/revenant-models" if os.path.exists("/usr/local/bin/revenant-models") else shutil.which("revenant-models")
+            if not mod_bin:
+                print(f"\n{YELLOW}[!] /usr/local/bin/revenant-models is not installed yet. Run 'sudo revenant-update' to install it.{RESET}\n")
+                continue
+            sub_args = shlex.split(user_input[7:].strip()) if user_input[7:].strip() else ["list"]
+            if sub_args[0] in ("use", "download", "delete"):
+                subprocess.run([mod_bin, *sub_args])
+            else:
+                res = subprocess.run([mod_bin, *sub_args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=35)
+                print(f"\n{CYAN}{res.stdout.strip()}{RESET}\n")
+            continue
+        elif cmd_lower in ('/field', '/a11y', '/backup', '/bugreport', '/verify') or any(cmd_lower.startswith(p + ' ') for p in ('/field', '/a11y', '/backup', '/bugreport', '/verify')):
+            cmd_head = cmd_lower.split()[0]
+            tool_map = {
+                '/field': 'revenant-field',
+                '/a11y': 'revenant-a11y',
+                '/backup': 'revenant-backup',
+                '/bugreport': 'revenant-bugreport',
+                '/verify': 'revenant-verify',
+            }
+            tool_name = tool_map[cmd_head]
+            tool_bin = f"/usr/local/bin/{tool_name}" if os.path.exists(f"/usr/local/bin/{tool_name}") else shutil.which(tool_name)
+            if not tool_bin:
+                print(f"\n{YELLOW}[!] {tool_name} is not installed yet. Run 'sudo revenant-update' to install it.{RESET}\n")
+                continue
+            raw_arg = user_input[len(cmd_head):].strip()
+            try:
+                sub_args = shlex.split(raw_arg) if raw_arg else (['--help'] if cmd_head != '/bugreport' else [])
+            except ValueError as e:
+                print(f"\n{RED}[!] Invalid arguments: {e}{RESET}\n")
+                continue
+            interactive_sub = (
+                (cmd_head == '/field' and sub_args and sub_args[0] in ('torch', 'maps') and ('download' in sub_args or 'torch' in sub_args))
+                or (cmd_head == '/backup' and sub_args and sub_args[0] in ('usb', 'image'))
+                or (cmd_head == '/bugreport' and '--preview' not in sub_args)
+            )
+            if interactive_sub:
+                subprocess.run([tool_bin, *sub_args])
+            else:
+                res = subprocess.run([tool_bin, *sub_args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
+                print(f"\n{CYAN}{res.stdout.strip()}{RESET}\n")
             continue
         elif cmd_lower == '/diag':
             sweep = run_hardware_sweep()
             print(f"\n{CYAN}{BOLD}Toughbook Hardware & Serial Sweep:{RESET}\n{sweep}\n")
             pending_user_input = f"Analyze this Toughbook hardware & serial diagnostic sweep and highlight any warnings, thermal/battery issues, or attached OBD/serial devices:\n\n{sweep}"
+            continue
+        elif cmd_lower == '/bugalugs' or cmd_lower.startswith('/bugalugs '):
+            sub = user_input[9:].strip().lower()
+            bugalugs_bin = "/usr/local/bin/bugalugs" if os.path.exists("/usr/local/bin/bugalugs") else shutil.which("bugalugs")
+            if sub == 'outbox':
+                outbox_dir = os.path.expanduser("~/Bugalugs-Outbox")
+                init_bin = "/usr/local/bin/bugalugs-handoff-init" if os.path.exists("/usr/local/bin/bugalugs-handoff-init") else shutil.which("bugalugs-handoff-init")
+                if not os.path.isdir(outbox_dir) and init_bin:
+                    subprocess.run([init_bin, os.path.expanduser("~")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                print(f"\n{CYAN}{BOLD}Bugalugs Outbox ({outbox_dir}):{RESET}")
+                if os.path.isdir(outbox_dir):
+                    items = [f for f in sorted(os.listdir(outbox_dir)) if f != "README.txt"]
+                    if not items:
+                        print(f"  {DIM}(empty - drop logs, photos, or docs here and attach in Muse via Super+B){RESET}")
+                    else:
+                        for fn in items:
+                            fp = os.path.join(outbox_dir, fn)
+                            try:
+                                st = os.stat(fp)
+                                ts = time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime))
+                                print(f"  - {fn:<34} {st.st_size:>10} bytes  ({ts})")
+                            except Exception:
+                                print(f"  - {fn}")
+                    print(f"  {DIM}Files are never sent automatically.{RESET}")
+                    if (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")) and shutil.which("xdg-open"):
+                        subprocess.Popen(["xdg-open", outbox_dir], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                else:
+                    print(f"  {YELLOW}Outbox folder not found.{RESET}")
+                print()
+                continue
+            if sub == 'status':
+                if bugalugs_bin:
+                    try:
+                        res = subprocess.run([bugalugs_bin, "--status"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=10)
+                        print(f"\n{CYAN}{res.stdout.strip()}{RESET}\n")
+                    except Exception as e:
+                        print(f"\n{RED}[!] Could not run bugalugs --status: {e}{RESET}\n")
+                else:
+                    print(f"\n{YELLOW}[!] /usr/local/bin/bugalugs is not installed yet. Run 'sudo revenant-update' to install it.{RESET}\n")
+                continue
+            online_ok = False
+            try:
+                req = urllib.request.Request("https://muse.ai", method="HEAD")
+                with urllib.request.urlopen(req, timeout=4):
+                    online_ok = True
+            except urllib.error.HTTPError:
+                online_ok = True
+            except Exception:
+                online_ok = False
+            if not online_ok:
+                print(f"\n{YELLOW}[!] Bugalugs Online (Muse) is unreachable right now (you appear to be offline).{RESET}")
+                print(f"{DIM}    This session is Revenant Local Agent (Offline - Qwen on your Toughbook), not Bugalugs in the cloud.{RESET}")
+                print(f"{DIM}    Continue typing here for offline local help, or run /bugalugs status to check connectivity.{RESET}\n")
+                continue
+            if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+                print(f"\n{YELLOW}[!] No graphical desktop display detected in this terminal.{RESET}")
+                print(f"{DIM}    Open Bugalugs Online (Muse) from XFCE/i3 with Super+B or the desktop icon.{RESET}\n")
+                continue
+            if not bugalugs_bin:
+                print(f"\n{RED}[!] /usr/local/bin/bugalugs was not found. Run 'sudo revenant-update' to install it.{RESET}\n")
+                continue
+            try:
+                subprocess.Popen([bugalugs_bin], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                print(f"\n{GREEN}[✓] Launching Bugalugs Online (Muse) desktop window (https://muse.ai).{RESET}\n")
+            except Exception as e:
+                print(f"\n{RED}[!] Failed to launch Bugalugs Online: {e}{RESET}\n")
+            continue
+        elif cmd_lower == '/packs' or cmd_lower.startswith('/packs '):
+            sub_args = user_input[6:].strip().split()
+            if not sub_args:
+                sub_args = ['status']
+            packs_bin = "/usr/local/bin/revenant-packs" if os.path.exists("/usr/local/bin/revenant-packs") else shutil.which("revenant-packs")
+            if not packs_bin:
+                print(f"\n{YELLOW}[!] /usr/local/bin/revenant-packs is not installed yet. Run 'sudo revenant-update' to install it.{RESET}\n")
+                continue
+            try:
+                res = subprocess.run([packs_bin, *sub_args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=15)
+                print(f"\n{CYAN}{res.stdout.strip()}{RESET}\n")
+            except Exception as e:
+                print(f"\n{RED}[!] Pack command error: {e}{RESET}\n")
+            continue
+        elif cmd_lower in ('/wizard', '/setup'):
+            wiz_bin = "/usr/local/bin/revenant-first-run" if os.path.exists("/usr/local/bin/revenant-first-run") else shutil.which("revenant-first-run")
+            if not wiz_bin:
+                print(f"\n{YELLOW}[!] /usr/local/bin/revenant-first-run is not installed yet. Run 'sudo revenant-update' to install it.{RESET}\n")
+                continue
+            if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+                subprocess.Popen([wiz_bin, "--rerun"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                print(f"\n{GREEN}[✓] Launched Revenant First-Run Setup Wizard.{RESET}\n")
+            else:
+                subprocess.run([wiz_bin, "--rerun", "--terminal"])
+            continue
+        elif cmd_lower == '/bench':
+            BENCH_MODE = True
+            print_bench_banner()
+            continue
+        elif cmd_lower in ('/bench', '/ohms', '/resistor', '/smd', '/cap', '/divider', '/led', '/trace', '/serial', '/usb', '/part', '/chip', '/component', '/pinout', '/smdmark', '/formulas', '/datasheet', '/note') or any(cmd_lower.startswith(p + ' ') for p in ('/bench', '/ohms', '/resistor', '/smd', '/cap', '/divider', '/led', '/trace', '/serial', '/usb', '/part', '/chip', '/component', '/pinout', '/smdmark', '/formulas', '/datasheet', '/note')):
+            execute_bench_line(user_input, in_bench_mode=False)
+            continue
+        elif cmd_lower.startswith('/') and cmd_lower[1:] in PERSONAS:
+            new_mode = cmd_lower[1:]
+            current_mode = new_mode
+            app_cfg["default_mode"] = new_mode
+            save_config(app_cfg)
+            history = [{"role": "system", "content": PERSONAS[current_mode]["prompt"]}]
+            print(f"{GREEN}[✓] Switched to {PERSONAS[current_mode]['name']} (pack persona).{RESET}\n")
             continue
         elif cmd_lower in ('/help', '/?'):
             print(f"\n{CYAN}{BOLD}Revenant Field Agent Commands:{RESET}")
@@ -2848,7 +3454,20 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             print(f"  {BOLD}/cloud models{RESET}       List all available models registered in OmniRoute")
             print(f"  {BOLD}/cloud model <id>{RESET}   Switch active OmniRoute model (e.g. auto, opencode/qwen...)")
             print(f"  {BOLD}/local{RESET}           Switch to Offline Local 3B Model (shuts down OmniRoute)")
-            print(f"  {BOLD}/hw | /diag{RESET}       Hardware/serial sweep (/diag sends sweep to agent)")
+            print(f"  {BOLD}/bugalugs [status|outbox]{RESET} Open Bugalugs Online (Muse), check status, or open outbox")
+            print(f"  {BOLD}/security [leaves|wipe]{RESET} Security & privacy dashboard / what leaves this machine")
+            print(f"  {BOLD}/models [list|benchmark|use]{RESET} Local GGUF model manager & tok/s benchmark")
+            print(f"  {BOLD}/field [maps|gps|grid|torch|firstaid|solar|power]{RESET} Offline field & navigation tools")
+            print(f"  {BOLD}/a11y [status|on|off]{RESET}         Accessibility toggles (large text, contrast, Orca, font)")
+            print(f"  {BOLD}/backup [usb|rescue-info|image]{RESET} Verified USB backup & read-only rescue tools")
+            print(f"  {BOLD}/bugreport [--preview]{RESET}        Generate sanitised diagnostic bundle (preview before save)")
+            print(f"  {BOLD}/verify [check]{RESET}                Verify installed Revenant files against OTA-SHA256SUMS")
+            print(f"  {BOLD}/packs [cmd]{RESET}      Manage optional role packs (list, info, status, install)")
+            print(f"  {BOLD}/wizard{RESET}           Rerun the Revenant First-Run Setup Wizard")
+            print(f"  {BOLD}/bench [status|help]{RESET} Enter interactive Bench Mode (bench>) or check status")
+            print(f"  {BOLD}/ohms | /resistor | /smd | /cap | /divider | /led | /trace{RESET} Deterministic electronics calculators")
+            print(f"  {BOLD}/serial | /usb | /part | /smdmark | /formulas | /datasheet | /note{RESET} Serial/USB, component DB, datasheets & notes")
+            print(f"  {BOLD}/hw | /health | /diag{RESET} Hardware health dashboard (/diag sends sweep to agent)")
             print(f"  {BOLD}/skills | /skill <n>{RESET} List or load offline field skill packs")
             print(f"  {BOLD}/dtc <code [make]>{RESET} Offline 28,220+ OBD-II / OEM fault code lookup")
             print(f"  {BOLD}/vin <VIN>{RESET}         Decode VIN via free NHTSA vPIC API")
@@ -3041,19 +3660,133 @@ Provide exact, reliable terminal commands and concise technical explanations.
 Focus on: $ARGUMENTS
 PROMPT_SYSADMIN_GLOBAL_EOF
 
-# Single polished desktop launcher: Revenant Field Agent
-mkdir -p /usr/share/applications
+# Single polished desktop launcher: Revenant Local Agent (Offline) + Bugalugs Online (Muse)
+mkdir -p /usr/share/applications /usr/share/revenant
 cat << 'AGENT_DESK_EOF' > /usr/share/applications/revenant-agent.desktop
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=Revenant Field Agent
-Comment=Autonomous AI Field Agent (Mechanic, Electronics, SysAdmin, Cloud & Memory)
+Name=Revenant Local Agent (Offline)
+Comment=Autonomous AI Field Agent running local Qwen on Toughbook (Mechanic, Electronics, SysAdmin, Ham)
 Exec=xfce4-terminal --title="Revenant Field Agent" --geometry=105x32 -e "/usr/local/bin/revenant-agent"
 Icon=utilities-terminal
 Terminal=false
 Categories=Development;System;Utility;
 AGENT_DESK_EOF
+
+sync_bugalugs_asset() {
+  local rel_path="$1"
+  local dest_path="$2"
+  local mode="${3:-0644}"
+  if [ -n "$REPO_ROOT_LOCAL" ] && [ -f "$REPO_ROOT_LOCAL/$rel_path" ] && [ -z "${REVENANT_RAW_BASE_OVERRIDE:-}" ]; then
+    local tmp_local
+    tmp_local="$(mktemp /tmp/revenant-asset.XXXXXX)"
+    cp -f "$REPO_ROOT_LOCAL/$rel_path" "$tmp_local"
+    if verify_sha256_from_manifest "$rel_path" "$tmp_local"; then
+      mv -f "$tmp_local" "$dest_path"
+      OTA_VERIFIED_OK=$((OTA_VERIFIED_OK + 1))
+    else
+      local vrc=$?
+      if [ "$vrc" -eq 2 ]; then
+        mv -f "$tmp_local" "$dest_path"
+      else
+        rm -f "$tmp_local"
+        OTA_VERIFY_FAILED=$((OTA_VERIFY_FAILED + 1))
+        OTA_FAILED_FILES="${OTA_FAILED_FILES} ${rel_path}"
+        return 1
+      fi
+    fi
+  else
+    local tmp_asset
+    tmp_asset="$(mktemp /tmp/revenant-asset.XXXXXX)"
+    if curl -fsSL -H "Cache-Control: no-cache" --connect-timeout 8 "$RAW_BASE/$rel_path" -o "$tmp_asset" 2>/dev/null || \
+       curl -fsSL -L -H "Cache-Control: no-cache" --connect-timeout 8 "$RAW_FALLBACK/$rel_path" -o "$tmp_asset" 2>/dev/null; then
+      if [ -s "$tmp_asset" ]; then
+        if verify_sha256_from_manifest "$rel_path" "$tmp_asset"; then
+          mv -f "$tmp_asset" "$dest_path"
+          OTA_VERIFIED_OK=$((OTA_VERIFIED_OK + 1))
+        else
+          local vrc=$?
+          if [ "$vrc" -eq 2 ]; then
+            mv -f "$tmp_asset" "$dest_path"
+          else
+            rm -f "$tmp_asset"
+            OTA_VERIFY_FAILED=$((OTA_VERIFY_FAILED + 1))
+            OTA_FAILED_FILES="${OTA_FAILED_FILES} ${rel_path}"
+            return 1
+          fi
+        fi
+      fi
+    fi
+    rm -f "$tmp_asset"
+  fi
+  if [ -f "$dest_path" ]; then
+    chmod "$mode" "$dest_path" 2>/dev/null || true
+  fi
+}
+
+mkdir -p /usr/local/share/doc/revenant-os /usr/share/revenant/packs/manifests /usr/share/revenant/packs/electronics /usr/share/revenant/electronics /var/lib/revenant/packs /etc/xdg/autostart
+sync_bugalugs_asset "tools/bugalugs" "/usr/local/bin/bugalugs" "0755"
+sync_bugalugs_asset "tools/bugalugs-bridge" "/usr/local/bin/bugalugs-bridge" "0755"
+sync_bugalugs_asset "tools/revenant-packs" "/usr/local/bin/revenant-packs" "0755"
+sync_bugalugs_asset "tools/revenant-first-run" "/usr/local/bin/revenant-first-run" "0755"
+sync_bugalugs_asset "tools/revenant-bench" "/usr/local/bin/revenant-bench" "0755"
+sync_bugalugs_asset "tools/revenant-health" "/usr/local/bin/revenant-health" "0755"
+sync_bugalugs_asset "tools/revenant-security" "/usr/local/bin/revenant-security" "0755"
+sync_bugalugs_asset "tools/revenant-models" "/usr/local/bin/revenant-models" "0755"
+sync_bugalugs_asset "tools/bugalugs-handoff-init" "/usr/local/bin/bugalugs-handoff-init" "0755"
+sync_bugalugs_asset "tools/revenant-field" "/usr/local/bin/revenant-field" "0755"
+sync_bugalugs_asset "tools/revenant-a11y" "/usr/local/bin/revenant-a11y" "0755"
+sync_bugalugs_asset "tools/revenant-backup" "/usr/local/bin/revenant-backup" "0755"
+sync_bugalugs_asset "tools/revenant-bugreport" "/usr/local/bin/revenant-bugreport" "0755"
+sync_bugalugs_asset "tools/revenant-verify" "/usr/local/bin/revenant-verify" "0755"
+sync_bugalugs_asset "tools/revenant-sbom" "/usr/local/bin/revenant-sbom" "0755"
+sync_bugalugs_asset "tools/revenant-build-record" "/usr/local/bin/revenant-build-record" "0755"
+sync_bugalugs_asset "tools/revenant-update" "/usr/local/bin/revenant-update" "0755"
+mkdir -p /etc/revenant
+sync_bugalugs_asset "keys/revenant-release.pub.example" "/etc/revenant/minisign.pub.example" "0644"
+sync_bugalugs_asset "keys/revenant-release.pub" "/etc/revenant/minisign.pub" "0644"
+[ -s "$OTA_SUMS_FILE" ] && cp -f "$OTA_SUMS_FILE" /usr/share/revenant/OTA-SHA256SUMS && chmod 0644 /usr/share/revenant/OTA-SHA256SUMS
+[ -s "${OTA_SUMS_FILE}.minisig" ] && cp -f "${OTA_SUMS_FILE}.minisig" /usr/share/revenant/OTA-SHA256SUMS.minisig && chmod 0644 /usr/share/revenant/OTA-SHA256SUMS.minisig
+sync_bugalugs_asset "packs/electronics/parts_db.json" "/usr/share/revenant/electronics/parts_db.json" "0644"
+sync_bugalugs_asset "packs/electronics/parts_db.json" "/usr/share/revenant/packs/electronics/parts_db.json" "0644"
+sync_bugalugs_asset "tools/bugalugs-offline.html" "/usr/share/revenant/bugalugs-offline.html" "0644"
+sync_bugalugs_asset "tools/bugalugs-online.desktop" "/usr/share/applications/bugalugs-online.desktop" "0644"
+sync_bugalugs_asset "tools/revenant-health.desktop" "/usr/share/applications/revenant-health.desktop" "0644"
+sync_bugalugs_asset "tools/revenant-security.desktop" "/usr/share/applications/revenant-security.desktop" "0644"
+sync_bugalugs_asset "tools/revenant-first-run.desktop" "/usr/share/applications/revenant-first-run.desktop" "0644"
+sync_bugalugs_asset "tools/revenant-first-run-autostart.desktop" "/etc/xdg/autostart/revenant-first-run.desktop" "0644"
+sync_bugalugs_asset "packs/checksums.sha256" "/usr/share/revenant/packs/checksums.sha256" "0644"
+if [ -n "$REPO_ROOT_LOCAL" ] && [ -s "$REPO_ROOT_LOCAL/packs/checksums.sha256.minisig" ]; then
+  cp -f "$REPO_ROOT_LOCAL/packs/checksums.sha256.minisig" /usr/share/revenant/packs/checksums.sha256.minisig && chmod 0644 /usr/share/revenant/packs/checksums.sha256.minisig
+elif curl -fsSL -H "Cache-Control: no-cache" --connect-timeout 8 "$RAW_BASE/packs/checksums.sha256.minisig" -o /usr/share/revenant/packs/checksums.sha256.minisig 2>/dev/null || true; then
+  [ -s /usr/share/revenant/packs/checksums.sha256.minisig ] && chmod 0644 /usr/share/revenant/packs/checksums.sha256.minisig || rm -f /usr/share/revenant/packs/checksums.sha256.minisig
+fi
+for pack_m in ham mechanic electronics sysadmin security field accessibility rescue; do
+  sync_bugalugs_asset "packs/manifests/${pack_m}.json" "/usr/share/revenant/packs/manifests/${pack_m}.json" "0644"
+done
+for doc_name in 09-BUGALUGS-ONLINE.md 10-BETA-ROADMAP.md 11-PACKS.md 12-FIRST-RUN.md 13-ELECTRONICS-BENCH.md 14-HEALTH-AND-SECURITY.md 15-FIELD-TOOLS.md 16-ACCESSIBILITY.md 17-BACKUP-AND-RESCUE.md 18-RELEASE-ENGINEERING.md 19-VM-TEST-CHECKLIST.md 20-RELEASE-PLAN.md; do
+  sync_bugalugs_asset "docs/${doc_name}" "/usr/local/share/doc/revenant-os/${doc_name}" "0644"
+done
+# Idempotently normalise permissions on OTA-managed executables & shared files
+for bin_name in revenant-agent revenant-update bugalugs bugalugs-bridge revenant-packs revenant-first-run revenant-bench revenant-health revenant-security revenant-models bugalugs-handoff-init revenant-field revenant-a11y revenant-backup revenant-bugreport revenant-verify revenant-sbom revenant-build-record; do
+  if [ -f "/usr/local/bin/$bin_name" ]; then
+    chmod 0755 "/usr/local/bin/$bin_name" 2>/dev/null || true
+    chown root:root "/usr/local/bin/$bin_name" 2>/dev/null || true
+  fi
+done
+if [ -x /usr/local/bin/bugalugs-handoff-init ]; then
+  for hhome in /etc/skel /home/*; do
+    if [ -d "$hhome" ]; then
+      /usr/local/bin/bugalugs-handoff-init "$hhome" 2>/dev/null || true
+      if [ "$hhome" != "/etc/skel" ]; then
+        h_owner=$(stat -c '%u:%g' "$hhome" 2>/dev/null || echo "1000:1000")
+        chown -R "$h_owner" "$hhome/Bugalugs-Outbox" "$hhome/Bugalugs-Inbox" 2>/dev/null || true
+        chown "$h_owner" "$hhome/Desktop/Bugalugs_Outbox.desktop" "$hhome/Desktop/Bugalugs_Inbox.desktop" 2>/dev/null || true
+      fi
+    fi
+  done
+fi
 
 for ddir in /etc/skel/Desktop /root/Desktop /home/*/Desktop; do
   if [ -d "$ddir" ]; then
@@ -3062,6 +3795,11 @@ for ddir in /etc/skel/Desktop /root/Desktop /home/*/Desktop; do
     chmod +x "$ddir/Revenant_Agent.desktop" 2>/dev/null || true
     u_owner=$(stat -c '%u:%g' "$ddir" 2>/dev/null || echo "1000:1000")
     chown "$u_owner" "$ddir/Revenant_Agent.desktop" 2>/dev/null || true
+    if [ -f /usr/share/applications/bugalugs-online.desktop ]; then
+      cp -f /usr/share/applications/bugalugs-online.desktop "$ddir/Bugalugs_Online.desktop" 2>/dev/null || true
+      chmod +x "$ddir/Bugalugs_Online.desktop" 2>/dev/null || true
+      chown "$u_owner" "$ddir/Bugalugs_Online.desktop" 2>/dev/null || true
+    fi
   fi
 done
 
@@ -3072,10 +3810,7 @@ if [ -d "$SCRIPT_DIR/skills" ]; then
 fi
 for sk in bash-defensive-patterns electronics-repair linux-troubleshooting pentest-commands planning-with-files automotive-obd2 data-recovery-forensics field-networking-rf amateur-radio-ham; do
   mkdir -p "/usr/share/revenant/skills/$sk"
-  if [ ! -f "/usr/share/revenant/skills/$sk/SKILL.md" ] || [ "$FORCE" = true ]; then
-    curl -fsSL --connect-timeout 5 "$RAW_BASE/skills/$sk/SKILL.md" -o "/usr/share/revenant/skills/$sk/SKILL.md" 2>/dev/null || \
-    curl -fsSL -L --connect-timeout 5 "$RAW_FALLBACK/skills/$sk/SKILL.md" -o "/usr/share/revenant/skills/$sk/SKILL.md" 2>/dev/null || true
-  fi
+  sync_bugalugs_asset "skills/$sk/SKILL.md" "/usr/share/revenant/skills/$sk/SKILL.md" "0644" || true
 done
 
 # TIER 2.9: Offline Automotive DTC Databases & Private Workshop Manuals Directory
@@ -3083,11 +3818,11 @@ echo -e "${CYAN}[*] Syncing offline OBD-II / OEM DTC diagnostic databases...${RE
 command -v pdftotext >/dev/null 2>&1 || apt-get install -y --no-install-recommends poppler-utils >/dev/null 2>&1 || true
 mkdir -p /usr/share/revenant/automotive
 if [ ! -s /usr/share/revenant/automotive/dtc_codes.db ] || [ "$FORCE" = true ]; then
-  curl -fsSL --connect-timeout 10 "https://raw.githubusercontent.com/Wal33D/dtc-database/main/data/dtc_codes.db" -o /usr/share/revenant/automotive/dtc_codes.db 2>/dev/null || true
+  atomic_curl_download "https://raw.githubusercontent.com/Wal33D/dtc-database/main/data/dtc_codes.db" /usr/share/revenant/automotive/dtc_codes.db || true
 fi
 if [ ! -s /usr/share/revenant/automotive/obdex_generic.json ] || [ "$FORCE" = true ]; then
-  curl -fsSL --connect-timeout 10 "https://raw.githubusercontent.com/foerbsnavi/OBDex/main/data/generic.min.json" -o /usr/share/revenant/automotive/obdex_generic.json 2>/dev/null || \
-  curl -fsSL --connect-timeout 10 "https://foerbsnavi.github.io/OBDex/generic.min.json" -o /usr/share/revenant/automotive/obdex_generic.json 2>/dev/null || true
+  atomic_curl_download "https://raw.githubusercontent.com/foerbsnavi/OBDex/main/data/generic.min.json" /usr/share/revenant/automotive/obdex_generic.json || \
+  atomic_curl_download "https://foerbsnavi.github.io/OBDex/generic.min.json" /usr/share/revenant/automotive/obdex_generic.json || true
 fi
 for u_home in /root /home/*; do
   if [ -d "$u_home" ]; then
@@ -3114,10 +3849,14 @@ WMAN_EOF
 done
 echo -e "${GREEN}[✓] Offline DTC databases and ~/Workshop-Manuals directory ready.${RESET}"
 
-# TIER 2.95: Amateur Radio / Ham Field Operator Stack
-echo -e "${CYAN}[*] Installing Amateur Radio field utilities (Hamlib, RTL-SDR, Direwolf, Fldigi, WSJT-X, Chrony/GPS)...${RESET}"
-apt-get install -y --no-install-recommends \
-  libhamlib-utils rtl-sdr direwolf fldigi wsjtx gqrx-sdr gpsd gpsd-clients chrony chirp >/dev/null 2>&1 || true
+# TIER 2.95: Amateur Radio / Ham Field Operator Stack (Gated by 'ham' pack)
+if [ -x /usr/local/bin/revenant-packs ] && /usr/local/bin/revenant-packs is-installed ham >/dev/null 2>&1; then
+  echo -e "${CYAN}[*] Ham pack installed: syncing Amateur Radio field utilities (Hamlib, RTL-SDR, Direwolf, Fldigi, WSJT-X, Chrony/GPS)...${RESET}"
+  apt-get install -y --no-install-recommends \
+    libhamlib-utils rtl-sdr direwolf fldigi wsjtx gqrx-sdr gpsd gpsd-clients chrony chirp >/dev/null 2>&1 || true
+else
+  echo -e "${CYAN}[*] Ham pack not installed: skipping Ham APT packages (install anytime with 'sudo revenant-packs install ham').${RESET}"
+fi
 for u_home in /root /home/*; do
   if [ -d "$u_home" ]; then
     hdir="$u_home/Ham-Logs"
@@ -3285,8 +4024,8 @@ DESKEOF
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=Revenant Autonomous Agent
-Comment=Interactive Field Agent for Panasonic Toughbook
+Name=Revenant Local Agent (Offline)
+Comment=Interactive Local Qwen Field Agent for Panasonic Toughbook
 Exec=xfce4-terminal --title="Revenant Field Agent" --geometry=100x30 -e "/usr/local/bin/revenant-agent"
 Icon=terminal
 Terminal=false
@@ -3294,6 +4033,11 @@ StartupNotify=true
 Categories=System;Utility;Development;
 AGENTDESK_EOF
     chmod +x "$ddir/Revenant_Agent.desktop"
+
+    if [ -f /usr/share/applications/bugalugs-online.desktop ]; then
+      cp -f /usr/share/applications/bugalugs-online.desktop "$ddir/Bugalugs_Online.desktop"
+      chmod +x "$ddir/Bugalugs_Online.desktop"
+    fi
 
     cat << 'VOICEDESK_EOF' > "$ddir/Revenant_Voice.desktop"
 [Desktop Entry]
@@ -3310,7 +4054,7 @@ VOICEDESK_EOF
     chmod +x "$ddir/Revenant_Voice.desktop"
 
     u_owner=$(stat -c '%u:%g' "$ddir" 2>/dev/null || echo "1000:1000")
-    chown "$u_owner" "$ddir/Start_AI_Engine.desktop" "$ddir/Revenant_Agent.desktop" "$ddir/Revenant_Voice.desktop" 2>/dev/null || true
+    chown "$u_owner" "$ddir/Start_AI_Engine.desktop" "$ddir/Revenant_Agent.desktop" "$ddir/Revenant_Voice.desktop" "$ddir/Bugalugs_Online.desktop" 2>/dev/null || true
   fi
 done
 
@@ -3373,6 +4117,7 @@ SHOW_TEXT() {
  Mod + Shift + q        Close the active window (like clicking the red X)
  Mod + m                Activate AI Voice Assistant (microphone prompt)
  Ctrl + Alt + m         Secondary Voice Assistant hotkey
+ Mod + b                Open Bugalugs Online (Muse) / Offline Fallback
  Mod + F1               Open this Quick Reference guide
  switch-to-xfce         Type in terminal to return to graphical XFCE desktop
  Mod + Shift + e        Log out / Exit i3 (click red bar at top to confirm)
@@ -3538,18 +4283,22 @@ for i3_cfg in /etc/i3/config /etc/skel/.config/i3/config /root/.config/i3/config
     sed -i '/title="OpenCode/d' "$i3_cfg" 2>/dev/null || true
     sed -i '/revenant-i3-help/d' "$i3_cfg" 2>/dev/null || true
     sed -i '/Revenant OS Voice Assistant Hotkeys/d' "$i3_cfg" 2>/dev/null || true
-    # Revenant OS Hotkeys & Quick Reference
+    sed -i '/Revenant OS Hotkeys & Quick Reference/d' "$i3_cfg" 2>/dev/null || true
     sed -i '/revenant-agent/d' "$i3_cfg" 2>/dev/null || true
+    sed -i '/\/usr\/local\/bin\/bugalugs/d' "$i3_cfg" 2>/dev/null || true
+    sed -i '/revenant-first-run/d' "$i3_cfg" 2>/dev/null || true
     cat << 'I3_HOTKEY' >> "$i3_cfg"
 
 # Revenant OS Hotkeys & Quick Reference
 bindsym $mod+m exec --no-startup-id /usr/local/bin/revenant-voice
 bindsym Mod1+Control+m exec --no-startup-id /usr/local/bin/revenant-voice
+bindsym $mod+b exec --no-startup-id /usr/local/bin/bugalugs
 bindsym $mod+Shift+a exec --no-startup-id xfce4-terminal --title="Revenant Field Agent" --geometry=105x32 -e "revenant-agent"
 bindsym $mod+Shift+m exec --no-startup-id xfce4-terminal --title="Revenant Motor Mechanic" --geometry=105x32 -e "revenant-agent --mode mechanic"
 bindsym $mod+Shift+e exec --no-startup-id xfce4-terminal --title="Revenant Electronics Specialist" --geometry=105x32 -e "revenant-agent --mode electronics"
 bindsym $mod+Shift+s exec --no-startup-id xfce4-terminal --title="Revenant System Admin" --geometry=105x32 -e "revenant-agent --mode sysadmin"
 bindsym $mod+F1 exec --no-startup-id /usr/local/bin/revenant-i3-help
+exec --no-startup-id /usr/local/bin/revenant-first-run --autostart
 I3_HOTKEY
   fi
 done
@@ -3587,7 +4336,8 @@ for base in dirs:
 
     shortcuts = {
         '<Super>m': '/usr/local/bin/revenant-voice',
-        '<Primary><Alt>m': '/usr/local/bin/revenant-voice'
+        '<Primary><Alt>m': '/usr/local/bin/revenant-voice',
+        '<Super>b': '/usr/local/bin/bugalugs'
     }
     for sc, val in shortcuts.items():
         existing = custom_prop.find(f\"./property[@name='{sc}']\")
@@ -3717,6 +4467,7 @@ if [ -n "$DISPLAY" ]; then
   xfconf-query -c xfce4-panel -p "/panels/panel-1/dark-mode" -s true --create -t bool 2>/dev/null || true
   xfconf-query -c xfce4-keyboard-shortcuts -p "/commands/custom/<Super>m" -s "/usr/local/bin/revenant-voice" --create -t string 2>/dev/null || true
   xfconf-query -c xfce4-keyboard-shortcuts -p "/commands/custom/<Primary><Alt>m" -s "/usr/local/bin/revenant-voice" --create -t string 2>/dev/null || true
+  xfconf-query -c xfce4-keyboard-shortcuts -p "/commands/custom/<Super>b" -s "/usr/local/bin/bugalugs" --create -t string 2>/dev/null || true
   xfconf-query -c xfce4-keyboard-shortcuts -p "/commands/custom/<Super>v" -r 2>/dev/null || true
 fi
 
@@ -3751,9 +4502,9 @@ echo ""
 echo -e "${CYAN}${BOLD}[4/5] Verifying Offline Neural Speech Synthesis (Piper)...${RESET}"
 mkdir -p /opt/piper/models
 if [ ! -f /opt/piper/models/en_US-lessac-medium.onnx ]; then
-  echo -e "${CYAN}  -> Downloading neural voice model...${RESET}"
-  curl -fsSL -o /opt/piper/models/en_US-lessac-medium.onnx https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/lessac/medium/en_US-lessac-medium.onnx || true
-  curl -fsSL -o /opt/piper/models/en_US-lessac-medium.onnx.json https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json || true
+  echo -e "${CYAN}  -> Downloading neural voice model (resumable temp)...${RESET}"
+  atomic_curl_download "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/lessac/medium/en_US-lessac-medium.onnx" /opt/piper/models/en_US-lessac-medium.onnx resume || true
+  atomic_curl_download "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json" /opt/piper/models/en_US-lessac-medium.onnx.json || true
 fi
 echo -e "${GREEN}[✓] Offline neural speech synthesis verified.${RESET}"
 
@@ -3762,18 +4513,17 @@ echo ""
 echo -e "${CYAN}${BOLD}[*] Configuring Offline Neural Speech-to-Text (Whisper STT)...${RESET}"
 mkdir -p /opt/whisper/models
 
-# Download Whisper ggml-tiny.en model (~75MB)
+# Download Whisper ggml-tiny.en model (~75MB, atomic resumable)
 if [ ! -f /opt/whisper/models/ggml-tiny.en.bin ] || [ "$FORCE" = true ]; then
   echo -e "${CYAN}  -> Downloading Whisper ggml-tiny.en model (~75MB)...${RESET}"
-  curl -L --progress-bar -o /opt/whisper/models/ggml-tiny.en.bin \
-    https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin || true
+  atomic_curl_download "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin" /opt/whisper/models/ggml-tiny.en.bin resume || true
 fi
 
 # Build or install whisper-cli binary
 if [ ! -f /opt/whisper/whisper-cli ] || [ "$FORCE" = true ]; then
   echo -e "${CYAN}  -> Compiling whisper-cli for Toughbook CPU...${RESET}"
   mkdir -p /tmp/whisper_build
-  if curl -fsSL -o /tmp/whisper_build/whisper.tar.gz https://github.com/ggerganov/whisper.cpp/archive/refs/tags/v1.7.4.tar.gz; then
+  if atomic_curl_download "https://github.com/ggerganov/whisper.cpp/archive/refs/tags/v1.7.4.tar.gz" /tmp/whisper_build/whisper.tar.gz resume; then
     tar -xzf /tmp/whisper_build/whisper.tar.gz -C /tmp/whisper_build/
     cd /tmp/whisper_build/whisper.cpp-1.7.4
     make -j2 whisper-cli 2>/dev/null || cmake -B build && cmake --build build -j2 --target whisper-cli 2>/dev/null || true
@@ -3909,6 +4659,25 @@ cat << EOF > "$LOCAL_VERSION_FILE"
   "last_updated": "$(date -Iseconds)"
 }
 EOF
+
+RECORD_FILE="${REVENANT_UPDATE_RECORD_FILE:-/var/lib/revenant/last-verified-update.json}"
+mkdir -p "$(dirname "$RECORD_FILE")" 2>/dev/null || true
+cat << EOF > "$RECORD_FILE" 2>/dev/null || true
+{
+  "date": "$(date -Iseconds)",
+  "channel": "$CHANNEL",
+  "branch": "$TARGET_BRANCH",
+  "version": "$REMOTE_VER",
+  "build": "$REMOTE_BUILD",
+  "verified_files_ok": $OTA_VERIFIED_OK,
+  "verify_failures": $OTA_VERIFY_FAILED,
+  "failed_files": "${OTA_FAILED_FILES# }"
+}
+EOF
+
+if [ "$OTA_VERIFY_FAILED" -gt 0 ]; then
+  echo -e "${RED}[!] $OTA_VERIFY_FAILED file(s) failed SHA-256 verification and were NOT installed:${OTA_FAILED_FILES}${RESET}" >&2
+fi
 
 echo ""
 echo -e "${GREEN}${BOLD}==========================================================${RESET}"

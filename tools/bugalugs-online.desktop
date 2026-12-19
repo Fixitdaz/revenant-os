@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Bugalugs Online (Muse)
+GenericName=Cloud AI Agent (Muse)
+Comment=Open Bugalugs Online via Meta Muse (https://muse.ai) with offline fallback to Revenant Local Agent
+Exec=/usr/local/bin/bugalugs
+Icon=applications-internet
+Terminal=false
+StartupNotify=true
+StartupWMClass=BugalugsOnline
+Categories=Network;WebBrowser;Utility;
+Keywords=bugalugs;muse;ai;cloud;online;agent;

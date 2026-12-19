@@ -1,0 +1,10 @@
+# Revenant OS Release Signing Public Key (PLACEHOLDER — NOT CONFIGURED)
+#
+# No release signing key has been generated or shipped yet.
+# Replace this file with your real offline-generated minisign public key
+# (e.g. /etc/revenant/minisign.pub and keys/revenant-release.pub) before
+# cutting a signed public release.
+#
+# Keep your minisign secret key strictly offline (never in git, ISO, or CI).
+untrusted comment: PLACEHOLDER - NO RELEASE KEY CONFIGURED YET
+RWQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==

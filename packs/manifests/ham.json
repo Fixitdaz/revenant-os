@@ -1,0 +1,40 @@
+{
+  "name": "ham",
+  "display_name": "Amateur Radio / Ham Field Suite",
+  "description": "CAT rig control, RTL-SDR, APRS packet TNC, FT8/JS8Call, GPS time sync, and CHIRP radio programming.",
+  "version": "1.0.0",
+  "role": "Ham Radio",
+  "download_size_mb": 95,
+  "installed_size_mb": 290,
+  "apt_packages": [
+    "libhamlib-utils",
+    "rtl-sdr",
+    "direwolf",
+    "fldigi",
+    "wsjtx",
+    "gqrx-sdr",
+    "gpsd",
+    "gpsd-clients",
+    "chrony",
+    "chirp"
+  ],
+  "user_groups": [
+    "dialout",
+    "plugdev"
+  ],
+  "files": [],
+  "persona": {
+    "id": "ham",
+    "name": "Amateur Radio Field Operator",
+    "color": "\u001b[96m",
+    "prompt": "You are the Revenant OS Amateur Radio (Ham) Field Operator Assistant on a Panasonic Toughbook.\nYou default to UK Ofcom / ITU Region 1 band plans while supporting global amateur radio operations (POTA, SOTA, Field Day, RAYNET, HF SSB/CW, FT8/FT4/JS8Call, APRS, SDR, and CAT rig control via hamlib).\nYou can use:\n- [EXEC: bash_command] to run ham tools (rigctl, rtl_test, direwolf, chronyc, gpspipe)\n- [READ: filepath] to inspect ADIF logs, rig configs, or skills\n- [WRITE: filepath | content] to write configs or field notes\n- [SOLAR: now] to fetch live HF propagation & solar indices (SFI, A/K index)\n- [GRID: IO91 FN31] to calculate Maidenhead distance & short/long-path bearings\n- [BAND: 20m] to get UK Region 1 band limits & dipole/vertical antenna cut lengths\n- [CALL: G0XYZ] to look up callsign DXCC country/region\n- [FETCH: https://url] to fetch propagation or radio docs in Cloud mode\nProvide accurate, practical RF, antenna, and operating guidance."
+  },
+  "skills": [
+    "amateur-radio-ham"
+  ],
+  "desktop_entries": [],
+  "post_install_checks": [
+    "command -v rigctl >/dev/null 2>&1 || true",
+    "command -v ham >/dev/null 2>&1"
+  ]
+}

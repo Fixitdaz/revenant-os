@@ -1,0 +1,275 @@
+#!/usr/bin/env python3
+"""Revenant OS File & OTA Checksum Generator and Verifier.
+
+Author: fixitdaztv
+Date: 2026-12-19
+
+Generates OTA-SHA256SUMS in standard `sha256sum -c` format from the repository,
+and verifies installed Revenant OS files on a live or staged root filesystem.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+
+DEFAULT_SUMS_SYSTEM = Path("/usr/share/revenant/OTA-SHA256SUMS")
+DEFAULT_PUBKEY_SYSTEM = Path("/etc/revenant/minisign.pub")
+
+# Exact repo-relative -> system-relative path overrides
+SPECIAL_PATH_MAP: Dict[str, str] = {
+    "keys/revenant-release.pub": "etc/revenant/minisign.pub",
+    "tools/bugalugs-offline.html": "usr/share/revenant/bugalugs-offline.html",
+    "tools/revenant-first-run-autostart.desktop": "etc/xdg/autostart/revenant-first-run.desktop",
+    "packs/checksums.sha256": "usr/share/revenant/packs/checksums.sha256",
+    "packs/electronics/parts_db.json": "usr/share/revenant/packs/electronics/parts_db.json",
+    "revenant_bootsplash.png": "usr/share/backgrounds/revenant_bootsplash.png",
+    "revenant_wallpaper.jpg": "usr/share/backgrounds/revenant_wallpaper.jpg",
+    "revenant_logo.png": "usr/share/icons/revenant-logo.png",
+}
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest().lower()
+
+
+def collect_repo_files(repo: Path) -> List[Path]:
+    """Return sorted repo-relative Paths included in OTA-SHA256SUMS."""
+    candidates: List[Path] = []
+    tools_dir = repo / "tools"
+    if tools_dir.is_dir():
+        for p in sorted(tools_dir.iterdir()):
+            if p.is_file() and not p.name.startswith("."):
+                candidates.append(p.relative_to(repo))
+
+    packs_dir = repo / "packs"
+    for rel in ("packs/checksums.sha256", "packs/electronics/parts_db.json"):
+        if (repo / rel).is_file():
+            candidates.append(Path(rel))
+    manifests_dir = packs_dir / "manifests"
+    if manifests_dir.is_dir():
+        for p in sorted(manifests_dir.glob("*.json")):
+            candidates.append(p.relative_to(repo))
+
+    docs_dir = repo / "docs"
+    if docs_dir.is_dir():
+        for p in sorted(docs_dir.glob("*.md")):
+            # Sync docs 09 through 18+ plus beta docs
+            if p.name[:2].isdigit() and int(p.name[:2]) >= 9:
+                candidates.append(p.relative_to(repo))
+
+    skills_dir = repo / "skills"
+    if skills_dir.is_dir():
+        for p in sorted(skills_dir.glob("*/SKILL.md")):
+            candidates.append(p.relative_to(repo))
+
+    for img in ("revenant_bootsplash.png", "revenant_wallpaper.jpg", "revenant_logo.png"):
+        if (repo / img).is_file():
+            candidates.append(Path(img))
+
+    if (repo / "keys" / "revenant-release.pub").is_file():
+        candidates.append(Path("keys/revenant-release.pub"))
+
+    return sorted(set(candidates), key=lambda x: x.as_posix())
+
+
+def repo_rel_to_system_rel(rel_posix: str) -> Optional[str]:
+    """Map a repository path in OTA-SHA256SUMS to its installed system path."""
+    if rel_posix in SPECIAL_PATH_MAP:
+        return SPECIAL_PATH_MAP[rel_posix]
+    if rel_posix.startswith("tools/"):
+        name = rel_posix[len("tools/") :]
+        if name.endswith(".desktop"):
+            return f"usr/share/applications/{name}"
+        return f"usr/local/bin/{name}"
+    if rel_posix.startswith("packs/manifests/"):
+        name = rel_posix[len("packs/manifests/") :]
+        return f"usr/share/revenant/packs/manifests/{name}"
+    if rel_posix.startswith("docs/"):
+        name = rel_posix[len("docs/") :]
+        return f"usr/local/share/doc/revenant-os/{name}"
+    if rel_posix.startswith("skills/") and rel_posix.endswith("/SKILL.md"):
+        return f"usr/share/revenant/{rel_posix}"
+    return None
+
+
+def parse_sums_file(sums_path: Path) -> List[Tuple[str, str]]:
+    entries: List[Tuple[str, str]] = []
+    for raw in sums_path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split(None, 1)
+        if len(parts) != 2:
+            continue
+        digest, rel = parts[0].lower(), parts[1].lstrip("*")
+        entries.append((digest, rel))
+    return entries
+
+
+def cmd_generate(repo: Path, out_path: Path) -> int:
+    if not repo.is_dir():
+        print(f"Repository path not found: {repo}", file=sys.stderr)
+        return 1
+    files = collect_repo_files(repo)
+    lines: List[str] = []
+    for rel in files:
+        digest = sha256_file(repo / rel)
+        lines.append(f"{digest}  {rel.as_posix()}")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"Wrote {len(lines)} checksum entries to {out_path}")
+    return 0
+
+
+def verify_minisign_signature(sums_path: Path, pubkey_path: Path) -> Tuple[bool, str]:
+    """Verify detached <sums_path>.minisig if present.
+
+    Returns (ok, status_message). Missing signature is reported honestly as UNSIGNED
+    (returns ok=True so SHA-256 verification can still run); invalid signature returns ok=False.
+    """
+    sig_path = Path(f"{sums_path}.minisig")
+    if not sig_path.is_file():
+        return True, f"Signature status: UNSIGNED (missing {sig_path.name}; SHA-256 only)"
+    if not pubkey_path.is_file():
+        return False, f"Signature status: REFUSED ({sig_path.name} exists, but public key {pubkey_path} is missing)"
+    pub_txt = pubkey_path.read_text(encoding="utf-8", errors="ignore")
+    if "PLACEHOLDER" in pub_txt or "RWQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==" in pub_txt:
+        return False, f"Signature status: REFUSED ({sig_path.name} exists, but {pubkey_path} is still a placeholder key)"
+    if not shutil.which("minisign"):
+        return False, f"Signature status: REFUSED ({sig_path.name} exists, but 'minisign' binary is not installed)"
+    res = subprocess.run(
+        ["minisign", "-Vm", str(sums_path), "-p", str(pubkey_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        detail = (res.stderr or res.stdout).strip()
+        return False, f"Signature status: FAILED ({sig_path.name} invalid: {detail})"
+    return True, f"Signature status: VERIFIED ({sig_path.name} via {pubkey_path})"
+
+
+def cmd_check(sums_path: Path, root: Path, check_unexpected: bool, pubkey_path: Optional[Path] = None) -> int:
+    if not sums_path.is_file():
+        print(f"Checksum manifest not found: {sums_path}", file=sys.stderr)
+        print("Run 'sudo revenant-update' or pass --sums /path/to/OTA-SHA256SUMS.", file=sys.stderr)
+        return 1
+
+    eff_pubkey = pubkey_path or Path(os.environ.get("REVENANT_MINISIGN_PUBKEY") or str(DEFAULT_PUBKEY_SYSTEM))
+    sig_ok, sig_msg = verify_minisign_signature(sums_path, eff_pubkey)
+    print(sig_msg)
+    if not sig_ok:
+        print("Refusing manifest due to signature verification failure.", file=sys.stderr)
+        return 2
+
+    entries = parse_sums_file(sums_path)
+    ok_count = 0
+    modified: List[str] = []
+    missing: List[str] = []
+    unreadable: List[str] = []
+    expected_sys_paths: set[str] = set()
+
+    for expected_sha, rel_posix in entries:
+        sys_rel = repo_rel_to_system_rel(rel_posix)
+        if not sys_rel:
+            continue
+        expected_sys_paths.add(sys_rel)
+        target = root / sys_rel
+        try:
+            if not target.is_file():
+                missing.append(f"/{sys_rel}")
+                continue
+            actual_sha = sha256_file(target)
+        except (PermissionError, OSError) as exc:
+            unreadable.append(f"/{sys_rel} ({exc.strerror or exc})")
+            continue
+        if actual_sha != expected_sha:
+            modified.append(f"/{sys_rel} (expected {expected_sha[:12]}..., got {actual_sha[:12]}...)")
+        else:
+            ok_count += 1
+
+    unexpected: List[str] = []
+    if check_unexpected:
+        for scan_rel in ("usr/share/revenant/packs/manifests", "usr/local/share/doc/revenant-os"):
+            scan_dir = root / scan_rel
+            if scan_dir.is_dir():
+                for p in sorted(scan_dir.iterdir()):
+                    if p.is_file():
+                        rel_under_root = p.relative_to(root).as_posix()
+                        if rel_under_root not in expected_sys_paths:
+                            unexpected.append(f"/{rel_under_root}")
+
+    print(f"Revenant Verification Report (manifest: {sums_path})")
+    print(f"  OK:         {ok_count}")
+    print(f"  MODIFIED:   {len(modified)}")
+    print(f"  MISSING:    {len(missing)}")
+    print(f"  UNREADABLE: {len(unreadable)}")
+    if check_unexpected:
+        print(f"  UNEXPECTED: {len(unexpected)}")
+
+    if modified:
+        print("\nModified files:")
+        for item in modified:
+            print(f"  [MODIFIED]   {item}")
+    if missing:
+        print("\nMissing files:")
+        for item in missing:
+            print(f"  [MISSING]    {item}")
+    if unreadable:
+        print("\nUnreadable files (permission denied or I/O error):")
+        for item in unreadable:
+            print(f"  [UNREADABLE] {item}")
+        print("\nNote: Run 'sudo revenant-verify check' for a complete root check, or 'sudo revenant-update --beta' to normalise file permissions.")
+    if unexpected:
+        print("\nUnexpected files in managed directories:")
+        for item in unexpected:
+            print(f"  [UNEXPECTED] {item}")
+
+    if modified or missing or unreadable:
+        print("\nVerification FAILED. Run 'sudo revenant-update --force' (or 'sudo revenant-update --beta --force' on beta) to restore verified files.")
+        return 1
+    print("\nAll verified Revenant files match published SHA-256 checksums.")
+    return 0
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    p = argparse.ArgumentParser(prog="revenant-verify", description="Revenant OS SHA-256 Manifest & Installed File Verifier")
+    sub = p.add_subparsers(dest="cmd")
+
+    pg = sub.add_parser("generate", help="Generate OTA-SHA256SUMS from repository")
+    pg.add_argument("--repo", default=".", help="Path to Revenant OS repository root")
+    pg.add_argument("--out", default="OTA-SHA256SUMS", help="Output checksum file")
+
+    pc = sub.add_parser("check", help="Verify installed Revenant files against OTA-SHA256SUMS")
+    pc.add_argument("--sums", default=str(DEFAULT_SUMS_SYSTEM), help="Path to OTA-SHA256SUMS")
+    pc.add_argument("--root", default="/", help="Root directory to inspect (default: /)")
+    pc.add_argument("--pubkey", help="Path to minisign public key (default: /etc/revenant/minisign.pub)")
+    pc.add_argument("--check-unexpected", action="store_true", help="Also report unexpected files in managed doc/pack dirs")
+
+    args = p.parse_args(argv)
+    if args.cmd == "generate":
+        return cmd_generate(Path(args.repo).resolve(), Path(args.out))
+    sums = Path(getattr(args, "sums", str(DEFAULT_SUMS_SYSTEM)))
+    if not sums.exists() and Path("OTA-SHA256SUMS").is_file() and getattr(args, "sums", None) == str(DEFAULT_SUMS_SYSTEM):
+        sums = Path("OTA-SHA256SUMS")
+    root = Path(getattr(args, "root", "/"))
+    chk_unexp = bool(getattr(args, "check_unexpected", False))
+    pubkey_arg = getattr(args, "pubkey", None)
+    pubkey = Path(pubkey_arg) if pubkey_arg else None
+    return cmd_check(sums, root, chk_unexp, pubkey)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

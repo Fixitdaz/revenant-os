@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""Revenant OS Accessibility & Assistive Suite Helper.
+
+Author: fixitdaztv
+Date: 2026-12-19
+
+Manages accessibility features cleanly with reversible on/off controls:
+- large-text (XFCE DPI 120 / reset)
+- high-contrast (GTK HighContrast / Adwaita)
+- dyslexia-font (OpenDyslexic / Sans 10, requires accessibility pack)
+- orca (Orca screen reader, requires accessibility pack)
+- sticky-keys / slow-keys (xkbset)
+- one-handed (left/right XKB/xmodmap accessibility helper)
+- voice-first (Revenant voice-first config flag)
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+
+FIRST_RUN_STATE = Path.home() / ".config" / "revenant" / "first-run.json"
+
+
+def _run(cmd: List[str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(cmd, capture_output=True, text=True, check=False)
+
+
+def _xfconf_get(channel: str, prop: str) -> Optional[str]:
+    if not shutil.which("xfconf-query"):
+        return None
+    res = _run(["xfconf-query", "-c", channel, "-p", prop])
+    if res.returncode == 0:
+        return res.stdout.strip()
+    return None
+
+
+def _xfconf_set(channel: str, prop: str, val: str, ptype: str = "string") -> bool:
+    if not shutil.which("xfconf-query"):
+        return False
+    res = _run(["xfconf-query", "-c", channel, "-p", prop, "-s", val])
+    if res.returncode != 0:
+        res = _run(["xfconf-query", "-c", channel, "-p", prop, "--create", "-t", ptype, "-s", val])
+    return res.returncode == 0
+
+
+def _load_first_run() -> Dict[str, Any]:
+    if FIRST_RUN_STATE.exists():
+        try:
+            return json.loads(FIRST_RUN_STATE.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return {}
+
+
+def _save_first_run(data: Dict[str, Any]) -> None:
+    FIRST_RUN_STATE.parent.mkdir(parents=True, exist_ok=True)
+    FIRST_RUN_STATE.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def has_opendyslexic() -> bool:
+    if not shutil.which("fc-list"):
+        return False
+    res = _run(["fc-list", ":family"])
+    return "opendyslexic" in res.stdout.lower()
+
+
+def cmd_status(_args: argparse.Namespace) -> int:
+    dpi = _xfconf_get("xsettings", "/Xft/DPI") or "unavailable (outside XFCE)"
+    theme = _xfconf_get("xsettings", "/Net/ThemeName") or "unavailable (outside XFCE)"
+    font = _xfconf_get("xsettings", "/Gtk/FontName") or "unavailable (outside XFCE)"
+    orca_bin = shutil.which("orca")
+    orca_running = _run(["pgrep", "-x", "orca"]).returncode == 0 if shutil.which("pgrep") else False
+    xkb_installed = bool(shutil.which("xkbset"))
+    dys_font = has_opendyslexic()
+    state = _load_first_run()
+    voice_first = bool(state.get("voice_first", False))
+
+    print("Revenant Accessibility Status:")
+    print(f"  Large text (XFCE DPI):  {dpi}")
+    print(f"  GTK theme:              {theme}")
+    print(f"  GTK font:               {font}")
+    print(f"  Orca screen reader:     {'installed' if orca_bin else 'not installed (accessibility pack)'} | running: {'yes' if orca_running else 'no'}")
+    print(f"  OpenDyslexic font:      {'installed' if dys_font else 'not installed (accessibility pack)'}")
+    print(f"  xkbset (sticky/slow):   {'installed' if xkb_installed else 'not installed (accessibility pack)'}")
+    print(f"  Voice-first mode:       {'on' if voice_first else 'off'}")
+    return 0
+
+
+def toggle_feature(feature: str, enable: bool) -> int:
+    f = feature.lower()
+    if f == "large-text":
+        val = "120" if enable else "-1"
+        ok = _xfconf_set("xsettings", "/Xft/DPI", val, "int")
+        print(f"Large text {'enabled (DPI 120)' if enable else 'disabled (default DPI)'}" + ("" if ok else " (xfconf-query unavailable in headless session)"))
+        return 0
+
+    if f == "high-contrast":
+        val = "HighContrast" if enable else "Xfce"
+        ok = _xfconf_set("xsettings", "/Net/ThemeName", val, "string")
+        print(f"High contrast {'enabled' if enable else 'disabled'}" + ("" if ok else " (xfconf-query unavailable in headless session)"))
+        return 0
+
+    if f == "dyslexia-font":
+        if enable and not has_opendyslexic():
+            print("OpenDyslexic font is not installed. Run: sudo revenant-packs install accessibility", file=sys.stderr)
+            return 1
+        val = "OpenDyslexic 11" if enable else "Sans 10"
+        ok = _xfconf_set("xsettings", "/Gtk/FontName", val, "string")
+        print(f"Dyslexia-friendly font {'enabled (OpenDyslexic 11)' if enable else 'disabled (Sans 10)'}" + ("" if ok else " (xfconf-query unavailable)"))
+        return 0
+
+    if f == "orca":
+        if enable:
+            if not shutil.which("orca"):
+                print("Orca is not installed. Run: sudo revenant-packs install accessibility", file=sys.stderr)
+                return 1
+            if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+                subprocess.Popen(["orca"], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                print("Orca screen reader started.")
+            else:
+                print("Orca is installed. Start inside a graphical session to run it.")
+        else:
+            if shutil.which("pkill"):
+                _run(["pkill", "-x", "orca"])
+            print("Orca screen reader stopped.")
+        return 0
+
+    if f == "sticky-keys":
+        if not shutil.which("xkbset"):
+            print("xkbset is not installed. Run: sudo revenant-packs install accessibility", file=sys.stderr)
+            return 1
+        if os.environ.get("DISPLAY"):
+            _run(["xkbset", "st" if enable else "-st"])
+        print(f"Sticky keys {'enabled' if enable else 'disabled'}.")
+        return 0
+
+    if f == "slow-keys":
+        if not shutil.which("xkbset"):
+            print("xkbset is not installed. Run: sudo revenant-packs install accessibility", file=sys.stderr)
+            return 1
+        if os.environ.get("DISPLAY"):
+            _run(["xkbset", "sl", "200"] if enable else ["xkbset", "-sl"])
+        print(f"Slow keys {'enabled (200 ms)' if enable else 'disabled'}.")
+        return 0
+
+    if f == "one-handed":
+        if enable:
+            print("One-handed keyboard guidance:")
+            print("  - Use Sticky Keys ('revenant-a11y on sticky-keys') so Shift/Ctrl/Super latch on single press.")
+            print("  - For left-handed mouse buttons: xmodmap -e 'pointer = 3 2 1' (when DISPLAY is active).")
+        else:
+            if os.environ.get("DISPLAY") and shutil.which("xmodmap"):
+                _run(["xmodmap", "-e", "pointer = 1 2 3"])
+            print("One-handed pointer/modifier overrides cleared.")
+        return 0
+
+    if f == "voice-first":
+        state = _load_first_run()
+        state["voice_first"] = enable
+        _save_first_run(state)
+        print(f"Voice-first mode {'enabled' if enable else 'disabled'} in {FIRST_RUN_STATE}.")
+        return 0
+
+    print(f"Unknown feature '{feature}'.", file=sys.stderr)
+    return 1
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    features = [
+        "large-text",
+        "high-contrast",
+        "dyslexia-font",
+        "orca",
+        "sticky-keys",
+        "slow-keys",
+        "one-handed",
+        "voice-first",
+    ]
+    p = argparse.ArgumentParser(prog="revenant-a11y", description="Revenant OS Accessibility Helper")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("status", help="Show accessibility feature and pack status")
+
+    pon = sub.add_parser("on", help="Turn on an accessibility feature")
+    pon.add_argument("feature", choices=features)
+
+    poff = sub.add_parser("off", help="Turn off an accessibility feature or 'all'")
+    poff.add_argument("feature", choices=features + ["all"])
+
+    args = p.parse_args(argv)
+    if args.cmd == "status":
+        return cmd_status(args)
+    if args.cmd == "on":
+        return toggle_feature(args.feature, True)
+    if args.cmd == "off":
+        if args.feature == "all":
+            for feat in features:
+                toggle_feature(feat, False)
+            return 0
+        return toggle_feature(args.feature, False)
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

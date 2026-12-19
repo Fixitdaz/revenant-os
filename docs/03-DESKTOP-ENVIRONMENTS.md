@@ -40,6 +40,7 @@ You do not need to reboot to switch between XFCE and i3:
 - **Open Terminal**: `Mod + Enter`
 - **Application Launcher (dmenu)**: `Mod + d`
 - **Close Active Window**: `Mod + Shift + q`
+- **Open Bugalugs Online (Muse)**: `Mod + b`
 - **Open Help / Cheat Sheet**: `Mod + F1`
 - **Log Out / Exit i3**: `Mod + Shift + e`
 
@@ -66,6 +67,11 @@ Revenant OS features a system-wide hotkey to talk directly to your offline field
   - Spoken words are transcribed with local Whisper STT and pre-filled directly into the prompt (`revenant ❯ ...`) so you can review, edit, or hit Enter.
 - **Alternative Hotkey**: `Ctrl + Alt + M` (`Mod1+Control+m`) also triggers the voice coordinator. (`Mod + v` is strictly reserved for i3 vertical splitting to eliminate keybinding collisions).
 - **Manual Command**: Run `revenant-voice` in any terminal or click the **"Revenant Voice Assistant"** desktop shortcut.
+
+### Bugalugs Online Hotkey (`Super + B`)
+- **`Super + B`** (Windows Key + B) launches **Bugalugs Online (Muse)** (`/usr/local/bin/bugalugs`), opening `https://muse.ai` in a dedicated Vivaldi app window with an isolated browser profile (`~/.local/share/revenant/bugalugs-browser`).
+- If a Bugalugs Online window is already open, `Super + B` focuses it instead of opening duplicates. If you are offline, it falls back cleanly to **Revenant Local Agent (Offline)** (local Qwen on your Toughbook).
+- `Super + M` remains your local offline voice assistant. See [**09: Bugalugs Online (Muse)**](./09-BUGALUGS-ONLINE.md).
 
 ---
 

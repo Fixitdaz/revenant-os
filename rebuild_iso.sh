@@ -7,10 +7,10 @@ if [ "$EUID" -ne 0 ]; then
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-WORKSPACE_DIR="/var/tmp/toughbook_rebuild_1_1"
-PATCH_ROOT="/var/tmp/patch_root_1_1"
+WORKSPACE_DIR="/var/tmp/toughbook_rebuild_1_2"
+PATCH_ROOT="/var/tmp/patch_root_1_2"
 ISO_SOURCE="$SCRIPT_DIR/revenant_os_toughbook_v15_5.iso"
-ISO_TARGET="$SCRIPT_DIR/revenant_os_1.1_build21.2.iso"
+ISO_TARGET="$SCRIPT_DIR/revenant_os_1.2_build22.0.iso"
 ISO_ALIAS="$SCRIPT_DIR/revenant_os_latest.iso"
 CACHE_DIR="/var/tmp/revenant_cache"
 
@@ -75,6 +75,7 @@ chroot "$PATCH_ROOT" apt-get install -y --no-install-recommends \
   dmenu \
   feh \
   ufw \
+  minisign \
   python3-prompt-toolkit \
   poppler-utils
 
@@ -136,7 +137,7 @@ StartLimitBurst=0
 [Service]
 Type=simple
 Environment=LD_LIBRARY_PATH=/opt/llama.cpp
-ExecStart=/bin/bash -c 'MODEL=/opt/models/qwen2.5-coder-3b-instruct-q4_k_m.gguf; [ -f "$MODEL" ] || MODEL=/opt/models/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf; exec /opt/llama.cpp/llama-server --model "$MODEL" --alias qwen2.5-coder-3b-instruct --alias qwen2.5-coder-1.5b-instruct --alias default --host 127.0.0.1 --port 8080 --ctx-size 4096 --threads 2 -np 1 -sps 0 --repeat-penalty 1.20 --repeat-last-n 128 --presence-penalty 0.1 --n-gpu-layers 0'
+ExecStart=/bin/bash -c 'PREF=$(cat /etc/revenant/model_preference 2>/dev/null | tr -d "[:space:]"); if [ "$PREF" = "1.5b" ] && [ -f /opt/models/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf ]; then MODEL=/opt/models/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf; elif [ -f /opt/models/qwen2.5-coder-3b-instruct-q4_k_m.gguf ]; then MODEL=/opt/models/qwen2.5-coder-3b-instruct-q4_k_m.gguf; else MODEL=/opt/models/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf; fi; exec /opt/llama.cpp/llama-server --model "$MODEL" --alias qwen2.5-coder-3b-instruct --alias qwen2.5-coder-1.5b-instruct --alias default --host 127.0.0.1 --port 8080 --ctx-size 4096 --threads 2 -np 1 -sps 0 --repeat-penalty 1.20 --repeat-last-n 128 --presence-penalty 0.1 --n-gpu-layers 0'
 Restart=always
 RestartSec=5
 User=root
@@ -296,7 +297,7 @@ cat << 'AGENT_EOF' > "$PATCH_ROOT/usr/local/bin/revenant-agent"
 # Engines: Local (Qwen 2.5 Coder 3B) & OmniRoute/Cloud API (/cloud, /local)
 # Hardware: Toughbook CF-52 Mic Boost, Whisper STT, Piper TTS & Telemetry
 # ==============================================================================
-import sys, os, json, re, math, urllib.request, urllib.error, urllib.parse, html, sqlite3, xml.etree.ElementTree as ET, subprocess, glob, time, signal, atexit, shutil, select
+import sys, os, json, re, math, difflib, shlex, urllib.request, urllib.error, urllib.parse, html, sqlite3, xml.etree.ElementTree as ET, subprocess, glob, time, signal, atexit, shutil, select
 
 try:
     import termios, tty
@@ -361,13 +362,17 @@ Provide step-by-step, highly practical diagnostic procedures."""
         "name": "Electronics Specialist",
         "color": MAGENTA,
         "prompt": """You are the Revenant OS Electronics Diagnostic Specialist on a Panasonic Toughbook.
-You specialize in circuit troubleshooting, board-level repair, semiconductor testing (MOSFETs, diodes, transistors, voltage regulators), multimeter/oscilloscope test points, schematic analysis, soldering/rework guidance, and microcontroller firmware (Arduino, ESP32, STM32, PIC).
+You specialize in circuit troubleshooting, board-level repair, semiconductor testing, multimeter/oscilloscope test points, and microcontroller firmware.
+IMPORTANT RULES:
+1. Never do resistor/capacitor/Ohm's law/divider/LED/trace arithmetic in your head when /usr/local/bin/revenant-bench is available; run or cite the deterministic calculator.
+2. Always cite your component source type: [curated database], [user datasheet index: filename page N], or [pattern decode].
+3. Never guess pinouts, SMD markings, or absolute maximum ratings. If a part is not in the curated database or user datasheet index, say so plainly.
 You can inspect and flash hardware using:
-- [EXEC: bash_command] to run commands (e.g. lsusb, dmesg, minicom, avrdude, esptool)
-- [READ: filepath] to inspect pinouts or datasheets
+- [EXEC: revenant-bench ...] or [EXEC: bash_command] (lsusb, dmesg, picocom, avrdude, esptool)
+- [READ: filepath] to inspect pinouts, notes, or datasheets
 - [WRITE: filepath | content] to write firmware or notes
-- [FETCH: https://url] to fetch component datasheets or pinouts when in Cloud mode
-Provide clear, safe, component-level diagnostic steps and pinout details."""
+- [FETCH: https://url] to fetch datasheets when in Cloud mode
+Provide clear, safe, component-level diagnostic steps."""
     },
     "sysadmin": {
         "name": "Linux Systems Administrator",
@@ -400,6 +405,31 @@ Provide accurate, practical RF, antenna, and operating guidance."""
 }
 
 CONFIG_DIR = os.path.expanduser("~/.revenant")
+PACK_PERSONAS_DIR = os.environ.get("REVENANT_PERSONA_DIR", "/usr/share/revenant/packs/personas")
+
+
+def load_pack_personas():
+    """Load optional pack-registered personas without overriding built-in personas."""
+    if not os.path.isdir(PACK_PERSONAS_DIR):
+        return
+    for fname in sorted(os.listdir(PACK_PERSONAS_DIR)):
+        if not fname.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(PACK_PERSONAS_DIR, fname), "r", encoding="utf-8") as f:
+                pdata = json.load(f)
+            pid = (pdata.get("id") or "").strip().lower()
+            if pid and pid not in PERSONAS and pdata.get("prompt"):
+                PERSONAS[pid] = {
+                    "name": pdata.get("name", pid.title()),
+                    "color": pdata.get("color", CYAN),
+                    "prompt": pdata["prompt"],
+                }
+        except Exception:
+            pass
+
+
+load_pack_personas()
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
 CLOUD_CONF_PATH = os.path.join(CONFIG_DIR, "cloud.conf")
 MEMORY_FALLBACK_PATH = os.path.join(CONFIG_DIR, "agent_memory.json")
@@ -468,6 +498,7 @@ app_cfg = load_config()
 VOICE_ENABLED = app_cfg.get("voice_enabled", False)
 KAMIKAZE_MODE = app_cfg.get("kamikaze_mode", False)
 HANDSFREE_MODE = False
+BENCH_MODE = False
 mic_requested = False
 current_mode = app_cfg.get("default_mode", "general")
 current_engine = app_cfg.get("default_engine", "local")
@@ -908,9 +939,10 @@ def create_keybindings():
             selected_text = data.text if data else ""
             if selected_text:
                 set_system_clipboard(selected_text)
-            else:
-                if buf.text:
-                    set_system_clipboard(buf.text)
+            elif buf.text:
+                set_system_clipboard(buf.text)
+            elif BENCH_MODE:
+                event.app.exit(exception=KeyboardInterrupt())
 
         @kb.add('c-v')
         def _paste(event):
@@ -1839,7 +1871,7 @@ def print_banner():
     print(f"{CYAN}Tip:      Tag files inline with @/path/to/file or press <Super>+M for voice.{RESET}\n")
 
 def run_agent_loop(initial_prompt=None, initial_mic=False):
-    global VOICE_ENABLED, KAMIKAZE_MODE, HANDSFREE_MODE, mic_requested, current_mode, current_engine, app_cfg
+    global VOICE_ENABLED, KAMIKAZE_MODE, HANDSFREE_MODE, BENCH_MODE, mic_requested, current_mode, current_engine, app_cfg
 
     # Ensure OmniRoute is stopped cleanly on exit to preserve Toughbook RAM
     atexit.register(lambda: stop_omniroute(announce=False))
@@ -1864,11 +1896,23 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
         '/charm', '/charm config', '/charm fetch',
         '/solar', '/grid', '/dist', '/band', '/call', '/qso', '/qso list', '/rig',
         '/cloud', '/cloud start', '/cloud stop', '/cloud free', '/cloud models', '/cloud model', '/cloud config', '/local',
+        '/bugalugs', '/bugalugs status', '/bugalugs outbox',
+        '/health', '/security', '/security leaves', '/models', '/models list', '/models benchmark',
+    '/field', '/a11y', '/backup', '/bugreport', '/verify',
+        '/packs', '/packs list', '/packs status', '/wizard',
+        '/bench', '/bench status', '/bench help', '/ohms', '/resistor', '/smd', '/cap', '/divider', '/led', '/trace',
+        '/serial', '/usb', '/part', '/chip', '/component', '/pinout', '/smdmark',
+        '/formulas', '/datasheet', '/datasheet add', '/datasheet search', '/datasheet list',
+        '/note', '/note add', '/note list', '/note search', '/note export',
         '/remember', '/recall', '/compact', '/save', '/load', '/sessions',
         '/skills', '/skill', '/fetch',
         '/voice', '/voice on', '/voice off', '/mute', '/unmute',
         '/mic', '/talk', '/listen', '/clear', '/sysinfo', '/hw', '/diag', '/help', 'exit', 'quit'
     ]
+    for pid in PERSONAS:
+        pcmd = f"/{pid}"
+        if pcmd not in slash_commands:
+            slash_commands.append(pcmd)
 
     session = None
     if PROMPT_TOOLKIT_AVAILABLE:
@@ -1887,6 +1931,133 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             )
         except Exception:
             session = None
+
+    bench_completer = None
+    if PROMPT_TOOLKIT_AVAILABLE:
+        bench_words = [
+            'cap', 'resistor', 'smd', 'ohms', 'divider', 'led', 'series-parallel',
+            'trace', 'db', 'freq', 'reactance', 'battery',
+            'part', 'chip', 'component', 'pinout', 'smdmark', 'formulas',
+            'serial list', 'serial monitor', 'usb list',
+            'note add', 'note list', 'note search', 'note export',
+            'datasheet add', 'datasheet search', 'datasheet list', 'datasheet remove',
+            'bench status', 'bench help', 'status', 'help', 'exit', 'quit'
+        ]
+        parts_db_file = os.environ.get("REVENANT_PARTS_DB", "/usr/share/revenant/electronics/parts_db.json")
+        if os.path.isfile(parts_db_file):
+            try:
+                with open(parts_db_file, "r", encoding="utf-8") as pf:
+                    pdata = json.load(pf)
+                for p_entry in pdata.get("parts", []):
+                    pname = p_entry.get("part")
+                    if pname:
+                        bench_words.append(pname)
+                        bench_words.append(f"part {pname}")
+            except Exception:
+                pass
+        bench_completer = WordCompleter(bench_words, ignore_case=True, sentence=True)
+
+    BENCH_CMDS = {
+        'cap', 'resistor', 'smd', 'ohms', 'divider', 'led', 'series-parallel',
+        'trace', 'db', 'freq', 'reactance', 'battery',
+        'part', 'chip', 'component', 'pinout', 'smdmark', 'formulas',
+        'serial', 'usb', 'note', 'datasheet'
+    }
+
+    def get_bench_bin():
+        return "/usr/local/bin/revenant-bench" if os.path.exists("/usr/local/bin/revenant-bench") else shutil.which("revenant-bench")
+
+    def print_bench_banner():
+        print(f"\n{MAGENTA}{BOLD}=== Revenant Electronics Bench Mode (Deterministic Tools) ==={RESET}")
+        print(f"{DIM}Type bare commands without a slash: cap 102 | resistor red red brown gold | smd 472{RESET}")
+        print(f"{DIM}  ohms 12V 20mA | divider 12V 10k 10k | led 5V 2V 20mA | part NE555 | smdmark A7{RESET}")
+        print(f"{DIM}  formulas 555 | serial list | usb list | note add <text> | datasheet search <term>{RESET}")
+        print(f"{CYAN}Commands: /bench help (full list) | /bench status | exit / quit / Ctrl+C to leave bench mode{RESET}\n")
+
+    def print_bench_help():
+        print(f"\n{MAGENTA}{BOLD}Bench Mode Commands (no slash needed inside bench>):{RESET}")
+        print(f"  {BOLD}cap 102 | cap 100n | cap --reverse 100nF{RESET}  Capacitor codes & unit conversions")
+        print(f"  {BOLD}resistor red red brown gold | resistor 4k7{RESET}  4/5/6-band colour code")
+        print(f"  {BOLD}smd 472 | smd 01C | smd 4R7{RESET}                SMD & EIA-96 resistor codes")
+        print(f"  {BOLD}ohms 12V 20mA | ohms --v 12 --r 470{RESET}        Ohm's law & power")
+        print(f"  {BOLD}divider 12V 10k 10k | divider --vin 12 --vout 3.3{RESET} Voltage divider & E24 pairs")
+        print(f"  {BOLD}led 5V 2V 20mA{RESET}                             LED series resistor & wattage margin")
+        print(f"  {BOLD}series-parallel | trace | db | freq | reactance | battery{RESET} Bench calculators")
+        print(f"  {BOLD}part NE555 | chip LM358 | pinout 7805 | smdmark A7{RESET} Component & SMD DB lookup")
+        print(f"  {BOLD}formulas [topic]{RESET}                           Searchable formulas reference")
+        print(f"  {BOLD}serial list | serial monitor <port> | usb list{RESET} Hardware port inspection")
+        print(f"  {BOLD}datasheet add|search|list | note add|list|search|export{RESET} PDFs & bench notes")
+        print(f"  {BOLD}bench status | exit | quit | Ctrl+C{RESET}        Status or return to agent prompt\n")
+
+    def print_bench_status(active_flag):
+        pack_status = "not installed"
+        packs_bin = "/usr/local/bin/revenant-packs" if os.path.exists("/usr/local/bin/revenant-packs") else shutil.which("revenant-packs")
+        if packs_bin:
+            rc = subprocess.run([packs_bin, "is-installed", "electronics"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+            pack_status = "installed" if rc == 0 else "not installed"
+        ser_ports = sorted(glob.glob("/dev/ttyUSB*") + glob.glob("/dev/ttyACM*") + glob.glob("/dev/ttyS*"))
+        ds_count = 0
+        ds_db = os.environ.get("REVENANT_DATASHEETS_DB") or os.path.expanduser("~/.revenant/datasheets.db")
+        if os.path.isfile(ds_db):
+            try:
+                conn = sqlite3.connect(ds_db)
+                ds_count = conn.execute("SELECT COUNT(*) FROM ds_meta").fetchone()[0]
+                conn.close()
+            except Exception:
+                ds_count = 0
+        print(f"\n{CYAN}{BOLD}Electronics Bench Status:{RESET}")
+        print(f"  Bench mode       : {'ACTIVE (bench>)' if active_flag else 'inactive'}")
+        print(f"  Electronics pack : {pack_status}")
+        print(f"  Serial devices   : {', '.join(ser_ports) if ser_ports else 'none detected'}")
+        print(f"  Datasheet index  : {ds_count} datasheet(s) indexed\n")
+
+    def execute_bench_line(raw_line, in_bench_mode=False):
+        try:
+            tokens = shlex.split(raw_line.strip())
+        except ValueError:
+            tokens = raw_line.strip().split()
+        if not tokens:
+            return
+        head = tokens[0].lower().lstrip('/')
+        rest = tokens[1:]
+        if head == "bench":
+            if not rest:
+                print_bench_help()
+                return
+            head = rest[0].lower().lstrip('/')
+            rest = rest[1:]
+        if head in ("help", "?", "-h", "--help"):
+            print_bench_help()
+            return
+        if head == "status":
+            print_bench_status(in_bench_mode)
+            return
+
+        alias_map = {"chip": "part", "component": "part", "pinout": "part"}
+        subcmd = alias_map.get(head, head)
+        if subcmd not in BENCH_CMDS:
+            if in_bench_mode:
+                matches = difflib.get_close_matches(subcmd, sorted(BENCH_CMDS), n=3, cutoff=0.4)
+                print(f"\n{YELLOW}[!] Unknown bench command: '{tokens[0]}'{RESET}")
+                if matches:
+                    print(f"{DIM}    Did you mean: {', '.join(matches)}{RESET}")
+                print(f"{DIM}    Run 'bench help' for deterministic bench commands.{RESET}")
+                if '?' in raw_line or len(tokens) >= 3:
+                    print(f"{CYAN}    Need AI explanation? Type 'exit' to leave bench mode and ask the Electronics persona (Revenant Local Agent).{RESET}")
+                print()
+            return
+
+        bench_bin = get_bench_bin()
+        if not bench_bin:
+            print(f"\n{YELLOW}[!] /usr/local/bin/revenant-bench is not installed yet. Run 'sudo revenant-update' to install it.{RESET}\n")
+            return
+        if subcmd in ("serial", "usb", "datasheet", "note") and not rest:
+            rest = ["list"]
+        try:
+            res = subprocess.run([bench_bin, subcmd, *rest], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
+            print(f"\n{CYAN}{res.stdout.strip()}{RESET}\n")
+        except Exception as e:
+            print(f"\n{RED}[!] Bench tool error: {e}{RESET}\n")
 
     pending_user_input = initial_prompt
     prefill_input = ""
@@ -1923,17 +2094,24 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
         else:
             try:
                 if session is not None:
-                    prompt_html = HTML(f"<b><ansigreen>{current_mode}</ansigreen></b> ❯ ")
-                    if current_mode == "mechanic":
-                        prompt_html = HTML(f"<b><ansiyellow>{current_mode}</ansiyellow></b> ❯ ")
-                    elif current_mode == "electronics":
-                        prompt_html = HTML(f"<b><ansimagenta>{current_mode}</ansimagenta></b> ❯ ")
-                    elif current_mode == "general":
-                        prompt_html = HTML(f"<b><ansicyan>{current_mode}</ansicyan></b> ❯ ")
-                    user_input = session.prompt(prompt_html, default=prefill_input).strip()
+                    if BENCH_MODE:
+                        prompt_html = HTML("<b><ansimagenta>bench&gt;</ansimagenta></b> ")
+                        user_input = session.prompt(prompt_html, default=prefill_input, completer=bench_completer).strip()
+                    else:
+                        prompt_html = HTML(f"<b><ansigreen>{current_mode}</ansigreen></b> ❯ ")
+                        if current_mode == "mechanic":
+                            prompt_html = HTML(f"<b><ansiyellow>{current_mode}</ansiyellow></b> ❯ ")
+                        elif current_mode == "electronics":
+                            prompt_html = HTML(f"<b><ansimagenta>{current_mode}</ansimagenta></b> ❯ ")
+                        elif current_mode == "general":
+                            prompt_html = HTML(f"<b><ansicyan>{current_mode}</ansicyan></b> ❯ ")
+                        user_input = session.prompt(prompt_html, default=prefill_input).strip()
                     prefill_input = ""
                 else:
-                    user_input = input(f"{col}{BOLD}{current_mode} ❯ {RESET}").strip()
+                    if BENCH_MODE:
+                        user_input = input(f"{MAGENTA}{BOLD}bench> {RESET}").strip()
+                    else:
+                        user_input = input(f"{col}{BOLD}{current_mode} ❯ {RESET}").strip()
                     prefill_input = ""
             except (VoiceTrigger, InterruptedError):
                 mic_requested = False
@@ -1944,9 +2122,17 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
                     mic_requested = False
                     handle_mic_input()
                     continue
+                if BENCH_MODE:
+                    BENCH_MODE = False
+                    print(f"\n{YELLOW}[✓] Left bench mode. Back to {current_mode} prompt.{RESET}\n")
+                    continue
                 print(f"\n{DIM}(Ctrl+C: Copy | Press Ctrl+Q or type exit to quit){RESET}")
                 continue
             except EOFError:
+                if BENCH_MODE:
+                    BENCH_MODE = False
+                    print(f"\n{YELLOW}[✓] Left bench mode. Back to {current_mode} prompt.{RESET}\n")
+                    continue
                 print(f"\n{YELLOW}Exiting Revenant Agent. Goodbye!{RESET}")
                 break
 
@@ -1954,6 +2140,14 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             continue
 
         cmd_lower = user_input.lower()
+        if BENCH_MODE:
+            if cmd_lower in ('exit', 'quit', '/exit', '/quit', ':q'):
+                BENCH_MODE = False
+                print(f"\n{YELLOW}[✓] Left bench mode. Back to {current_mode} prompt.{RESET}\n")
+                continue
+            execute_bench_line(user_input, in_bench_mode=True)
+            continue
+
         if cmd_lower in ('exit', 'quit', ':q'):
             stop_omniroute(announce=False)
             print(f"\n{YELLOW}Exiting Revenant Agent. Goodbye!{RESET}")
@@ -2396,15 +2590,181 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             history = [{"role": "system", "content": PERSONAS[current_mode]["prompt"]}]
             print(f"{GREEN}[✓] Conversation context reset.{RESET}\n")
             continue
-        elif cmd_lower in ('/sysinfo', '/hw'):
-            print(f"\n{CYAN}{BOLD}Toughbook Hardware & Serial Diagnostics:{RESET}")
-            print(run_hardware_sweep())
-            print()
+        elif cmd_lower in ('/sysinfo', '/hw', '/health'):
+            health_bin = "/usr/local/bin/revenant-health" if os.path.exists("/usr/local/bin/revenant-health") else shutil.which("revenant-health")
+            if health_bin:
+                res = subprocess.run([health_bin, "--cli"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=15)
+                print(f"\n{CYAN}{res.stdout.strip()}{RESET}\n")
+            else:
+                print(f"\n{CYAN}{BOLD}Toughbook Hardware & Serial Diagnostics:{RESET}")
+                print(run_hardware_sweep())
+                print()
+            continue
+        elif cmd_lower == '/security' or cmd_lower.startswith('/security '):
+            sec_bin = "/usr/local/bin/revenant-security" if os.path.exists("/usr/local/bin/revenant-security") else shutil.which("revenant-security")
+            if not sec_bin:
+                print(f"\n{YELLOW}[!] /usr/local/bin/revenant-security is not installed yet. Run 'sudo revenant-update' to install it.{RESET}\n")
+                continue
+            sub_args = shlex.split(user_input[9:].strip()) if user_input[9:].strip() else ["--cli"]
+            if sub_args and sub_args[0] == "wipe":
+                subprocess.run([sec_bin, *sub_args])
+            else:
+                res = subprocess.run([sec_bin, *sub_args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=15)
+                print(f"\n{CYAN}{res.stdout.strip()}{RESET}\n")
+            continue
+        elif cmd_lower == '/models' or cmd_lower.startswith('/models '):
+            mod_bin = "/usr/local/bin/revenant-models" if os.path.exists("/usr/local/bin/revenant-models") else shutil.which("revenant-models")
+            if not mod_bin:
+                print(f"\n{YELLOW}[!] /usr/local/bin/revenant-models is not installed yet. Run 'sudo revenant-update' to install it.{RESET}\n")
+                continue
+            sub_args = shlex.split(user_input[7:].strip()) if user_input[7:].strip() else ["list"]
+            if sub_args[0] in ("use", "download", "delete"):
+                subprocess.run([mod_bin, *sub_args])
+            else:
+                res = subprocess.run([mod_bin, *sub_args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=35)
+                print(f"\n{CYAN}{res.stdout.strip()}{RESET}\n")
+            continue
+        elif cmd_lower in ('/field', '/a11y', '/backup', '/bugreport', '/verify') or any(cmd_lower.startswith(p + ' ') for p in ('/field', '/a11y', '/backup', '/bugreport', '/verify')):
+            cmd_head = cmd_lower.split()[0]
+            tool_map = {
+                '/field': 'revenant-field',
+                '/a11y': 'revenant-a11y',
+                '/backup': 'revenant-backup',
+                '/bugreport': 'revenant-bugreport',
+                '/verify': 'revenant-verify',
+            }
+            tool_name = tool_map[cmd_head]
+            tool_bin = f"/usr/local/bin/{tool_name}" if os.path.exists(f"/usr/local/bin/{tool_name}") else shutil.which(tool_name)
+            if not tool_bin:
+                print(f"\n{YELLOW}[!] {tool_name} is not installed yet. Run 'sudo revenant-update' to install it.{RESET}\n")
+                continue
+            raw_arg = user_input[len(cmd_head):].strip()
+            try:
+                sub_args = shlex.split(raw_arg) if raw_arg else (['--help'] if cmd_head != '/bugreport' else [])
+            except ValueError as e:
+                print(f"\n{RED}[!] Invalid arguments: {e}{RESET}\n")
+                continue
+            interactive_sub = (
+                (cmd_head == '/field' and sub_args and sub_args[0] in ('torch', 'maps') and ('download' in sub_args or 'torch' in sub_args))
+                or (cmd_head == '/backup' and sub_args and sub_args[0] in ('usb', 'image'))
+                or (cmd_head == '/bugreport' and '--preview' not in sub_args)
+            )
+            if interactive_sub:
+                subprocess.run([tool_bin, *sub_args])
+            else:
+                res = subprocess.run([tool_bin, *sub_args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
+                print(f"\n{CYAN}{res.stdout.strip()}{RESET}\n")
             continue
         elif cmd_lower == '/diag':
             sweep = run_hardware_sweep()
             print(f"\n{CYAN}{BOLD}Toughbook Hardware & Serial Sweep:{RESET}\n{sweep}\n")
             pending_user_input = f"Analyze this Toughbook hardware & serial diagnostic sweep and highlight any warnings, thermal/battery issues, or attached OBD/serial devices:\n\n{sweep}"
+            continue
+        elif cmd_lower == '/bugalugs' or cmd_lower.startswith('/bugalugs '):
+            sub = user_input[9:].strip().lower()
+            bugalugs_bin = "/usr/local/bin/bugalugs" if os.path.exists("/usr/local/bin/bugalugs") else shutil.which("bugalugs")
+            if sub == 'outbox':
+                outbox_dir = os.path.expanduser("~/Bugalugs-Outbox")
+                init_bin = "/usr/local/bin/bugalugs-handoff-init" if os.path.exists("/usr/local/bin/bugalugs-handoff-init") else shutil.which("bugalugs-handoff-init")
+                if not os.path.isdir(outbox_dir) and init_bin:
+                    subprocess.run([init_bin, os.path.expanduser("~")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                print(f"\n{CYAN}{BOLD}Bugalugs Outbox ({outbox_dir}):{RESET}")
+                if os.path.isdir(outbox_dir):
+                    items = [f for f in sorted(os.listdir(outbox_dir)) if f != "README.txt"]
+                    if not items:
+                        print(f"  {DIM}(empty - drop logs, photos, or docs here and attach in Muse via Super+B){RESET}")
+                    else:
+                        for fn in items:
+                            fp = os.path.join(outbox_dir, fn)
+                            try:
+                                st = os.stat(fp)
+                                ts = time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime))
+                                print(f"  - {fn:<34} {st.st_size:>10} bytes  ({ts})")
+                            except Exception:
+                                print(f"  - {fn}")
+                    print(f"  {DIM}Files are never sent automatically.{RESET}")
+                    if (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")) and shutil.which("xdg-open"):
+                        subprocess.Popen(["xdg-open", outbox_dir], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                else:
+                    print(f"  {YELLOW}Outbox folder not found.{RESET}")
+                print()
+                continue
+            if sub == 'status':
+                if bugalugs_bin:
+                    try:
+                        res = subprocess.run([bugalugs_bin, "--status"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=10)
+                        print(f"\n{CYAN}{res.stdout.strip()}{RESET}\n")
+                    except Exception as e:
+                        print(f"\n{RED}[!] Could not run bugalugs --status: {e}{RESET}\n")
+                else:
+                    print(f"\n{YELLOW}[!] /usr/local/bin/bugalugs is not installed yet. Run 'sudo revenant-update' to install it.{RESET}\n")
+                continue
+            online_ok = False
+            try:
+                req = urllib.request.Request("https://muse.ai", method="HEAD")
+                with urllib.request.urlopen(req, timeout=4):
+                    online_ok = True
+            except urllib.error.HTTPError:
+                online_ok = True
+            except Exception:
+                online_ok = False
+            if not online_ok:
+                print(f"\n{YELLOW}[!] Bugalugs Online (Muse) is unreachable right now (you appear to be offline).{RESET}")
+                print(f"{DIM}    This session is Revenant Local Agent (Offline - Qwen on your Toughbook), not Bugalugs in the cloud.{RESET}")
+                print(f"{DIM}    Continue typing here for offline local help, or run /bugalugs status to check connectivity.{RESET}\n")
+                continue
+            if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+                print(f"\n{YELLOW}[!] No graphical desktop display detected in this terminal.{RESET}")
+                print(f"{DIM}    Open Bugalugs Online (Muse) from XFCE/i3 with Super+B or the desktop icon.{RESET}\n")
+                continue
+            if not bugalugs_bin:
+                print(f"\n{RED}[!] /usr/local/bin/bugalugs was not found. Run 'sudo revenant-update' to install it.{RESET}\n")
+                continue
+            try:
+                subprocess.Popen([bugalugs_bin], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                print(f"\n{GREEN}[✓] Launching Bugalugs Online (Muse) desktop window (https://muse.ai).{RESET}\n")
+            except Exception as e:
+                print(f"\n{RED}[!] Failed to launch Bugalugs Online: {e}{RESET}\n")
+            continue
+        elif cmd_lower == '/packs' or cmd_lower.startswith('/packs '):
+            sub_args = user_input[6:].strip().split()
+            if not sub_args:
+                sub_args = ['status']
+            packs_bin = "/usr/local/bin/revenant-packs" if os.path.exists("/usr/local/bin/revenant-packs") else shutil.which("revenant-packs")
+            if not packs_bin:
+                print(f"\n{YELLOW}[!] /usr/local/bin/revenant-packs is not installed yet. Run 'sudo revenant-update' to install it.{RESET}\n")
+                continue
+            try:
+                res = subprocess.run([packs_bin, *sub_args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=15)
+                print(f"\n{CYAN}{res.stdout.strip()}{RESET}\n")
+            except Exception as e:
+                print(f"\n{RED}[!] Pack command error: {e}{RESET}\n")
+            continue
+        elif cmd_lower in ('/wizard', '/setup'):
+            wiz_bin = "/usr/local/bin/revenant-first-run" if os.path.exists("/usr/local/bin/revenant-first-run") else shutil.which("revenant-first-run")
+            if not wiz_bin:
+                print(f"\n{YELLOW}[!] /usr/local/bin/revenant-first-run is not installed yet. Run 'sudo revenant-update' to install it.{RESET}\n")
+                continue
+            if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+                subprocess.Popen([wiz_bin, "--rerun"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                print(f"\n{GREEN}[✓] Launched Revenant First-Run Setup Wizard.{RESET}\n")
+            else:
+                subprocess.run([wiz_bin, "--rerun", "--terminal"])
+            continue
+        elif cmd_lower == '/bench':
+            BENCH_MODE = True
+            print_bench_banner()
+            continue
+        elif cmd_lower in ('/bench', '/ohms', '/resistor', '/smd', '/cap', '/divider', '/led', '/trace', '/serial', '/usb', '/part', '/chip', '/component', '/pinout', '/smdmark', '/formulas', '/datasheet', '/note') or any(cmd_lower.startswith(p + ' ') for p in ('/bench', '/ohms', '/resistor', '/smd', '/cap', '/divider', '/led', '/trace', '/serial', '/usb', '/part', '/chip', '/component', '/pinout', '/smdmark', '/formulas', '/datasheet', '/note')):
+            execute_bench_line(user_input, in_bench_mode=False)
+            continue
+        elif cmd_lower.startswith('/') and cmd_lower[1:] in PERSONAS:
+            new_mode = cmd_lower[1:]
+            current_mode = new_mode
+            app_cfg["default_mode"] = new_mode
+            save_config(app_cfg)
+            history = [{"role": "system", "content": PERSONAS[current_mode]["prompt"]}]
+            print(f"{GREEN}[✓] Switched to {PERSONAS[current_mode]['name']} (pack persona).{RESET}\n")
             continue
         elif cmd_lower in ('/help', '/?'):
             print(f"\n{CYAN}{BOLD}Revenant Field Agent Commands:{RESET}")
@@ -2421,7 +2781,20 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             print(f"  {BOLD}/cloud models{RESET}       List all available models registered in OmniRoute")
             print(f"  {BOLD}/cloud model <id>{RESET}   Switch active OmniRoute model (e.g. auto, opencode/qwen...)")
             print(f"  {BOLD}/local{RESET}           Switch to Offline Local 3B Model (shuts down OmniRoute)")
-            print(f"  {BOLD}/hw | /diag{RESET}       Hardware/serial sweep (/diag sends sweep to agent)")
+            print(f"  {BOLD}/bugalugs [status|outbox]{RESET} Open Bugalugs Online (Muse), check status, or open outbox")
+            print(f"  {BOLD}/security [leaves|wipe]{RESET} Security & privacy dashboard / what leaves this machine")
+            print(f"  {BOLD}/models [list|benchmark|use]{RESET} Local GGUF model manager & tok/s benchmark")
+            print(f"  {BOLD}/field [maps|gps|grid|torch|firstaid|solar|power]{RESET} Offline field & navigation tools")
+            print(f"  {BOLD}/a11y [status|on|off]{RESET}         Accessibility toggles (large text, contrast, Orca, font)")
+            print(f"  {BOLD}/backup [usb|rescue-info|image]{RESET} Verified USB backup & read-only rescue tools")
+            print(f"  {BOLD}/bugreport [--preview]{RESET}        Generate sanitised diagnostic bundle (preview before save)")
+            print(f"  {BOLD}/verify [check]{RESET}                Verify installed Revenant files against OTA-SHA256SUMS")
+            print(f"  {BOLD}/packs [cmd]{RESET}      Manage optional role packs (list, info, status, install)")
+            print(f"  {BOLD}/wizard{RESET}           Rerun the Revenant First-Run Setup Wizard")
+            print(f"  {BOLD}/bench [status|help]{RESET} Enter interactive Bench Mode (bench>) or check status")
+            print(f"  {BOLD}/ohms | /resistor | /smd | /cap | /divider | /led | /trace{RESET} Deterministic electronics calculators")
+            print(f"  {BOLD}/serial | /usb | /part | /smdmark | /formulas | /datasheet | /note{RESET} Serial/USB, component DB, datasheets & notes")
+            print(f"  {BOLD}/hw | /health | /diag{RESET} Hardware health dashboard (/diag sends sweep to agent)")
             print(f"  {BOLD}/skills | /skill <n>{RESET} List or load offline field skill packs")
             print(f"  {BOLD}/dtc <code [make]>{RESET} Offline 28,220+ OBD-II / OEM fault code lookup")
             print(f"  {BOLD}/vin <VIN>{RESET}         Decode VIN via free NHTSA vPIC API")
@@ -2745,25 +3118,113 @@ exec /usr/local/bin/revenant-agent --mode sysadmin "$@"
 WRAP_SYS
 chmod +x "$PATCH_ROOT/usr/local/bin/ai-sysadmin"
 
-# Single polished desktop launcher: Revenant Field Agent
-mkdir -p "$PATCH_ROOT/usr/share/applications"
+# Single polished desktop launcher: Revenant Local Agent (Offline) + Bugalugs Online (Muse)
+mkdir -p "$PATCH_ROOT/usr/share/applications" "$PATCH_ROOT/usr/share/revenant"
 cat << 'AGENT_DESK_EOF' > "$PATCH_ROOT/usr/share/applications/revenant-agent.desktop"
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=Revenant Field Agent
-Comment=Autonomous AI Field Agent (Mechanic, Electronics, SysAdmin, Cloud & Memory)
+Name=Revenant Local Agent (Offline)
+Comment=Autonomous AI Field Agent running local Qwen on Toughbook (Mechanic, Electronics, SysAdmin, Ham)
 Exec=xfce4-terminal --title="Revenant Field Agent" --geometry=105x32 -e "/usr/local/bin/revenant-agent"
 Icon=utilities-terminal
 Terminal=false
 Categories=Development;System;Utility;
 AGENT_DESK_EOF
 
+if [ -f "$SCRIPT_DIR/tools/bugalugs" ]; then
+  cp -f "$SCRIPT_DIR/tools/bugalugs" "$PATCH_ROOT/usr/local/bin/bugalugs"
+  chmod +x "$PATCH_ROOT/usr/local/bin/bugalugs"
+fi
+if [ -f "$SCRIPT_DIR/tools/bugalugs-bridge" ]; then
+  cp -f "$SCRIPT_DIR/tools/bugalugs-bridge" "$PATCH_ROOT/usr/local/bin/bugalugs-bridge"
+  chmod +x "$PATCH_ROOT/usr/local/bin/bugalugs-bridge"
+fi
+if [ -f "$SCRIPT_DIR/tools/bugalugs-offline.html" ]; then
+  cp -f "$SCRIPT_DIR/tools/bugalugs-offline.html" "$PATCH_ROOT/usr/share/revenant/bugalugs-offline.html"
+fi
+if [ -f "$SCRIPT_DIR/tools/bugalugs-online.desktop" ]; then
+  cp -f "$SCRIPT_DIR/tools/bugalugs-online.desktop" "$PATCH_ROOT/usr/share/applications/bugalugs-online.desktop"
+fi
+if [ -f "$SCRIPT_DIR/tools/revenant-packs" ]; then
+  cp -f "$SCRIPT_DIR/tools/revenant-packs" "$PATCH_ROOT/usr/local/bin/revenant-packs"
+  chmod +x "$PATCH_ROOT/usr/local/bin/revenant-packs"
+fi
+if [ -f "$SCRIPT_DIR/tools/revenant-first-run" ]; then
+  cp -f "$SCRIPT_DIR/tools/revenant-first-run" "$PATCH_ROOT/usr/local/bin/revenant-first-run"
+  chmod +x "$PATCH_ROOT/usr/local/bin/revenant-first-run"
+fi
+if [ -f "$SCRIPT_DIR/tools/revenant-bench" ]; then
+  cp -f "$SCRIPT_DIR/tools/revenant-bench" "$PATCH_ROOT/usr/local/bin/revenant-bench"
+  chmod +x "$PATCH_ROOT/usr/local/bin/revenant-bench"
+fi
+for p3a_tool in revenant-health revenant-security revenant-models bugalugs-handoff-init revenant-field revenant-a11y revenant-backup revenant-bugreport revenant-verify revenant-sbom revenant-build-record; do
+  if [ -f "$SCRIPT_DIR/tools/$p3a_tool" ]; then
+    cp -f "$SCRIPT_DIR/tools/$p3a_tool" "$PATCH_ROOT/usr/local/bin/$p3a_tool"
+    chmod 0755 "$PATCH_ROOT/usr/local/bin/$p3a_tool"
+  fi
+done
+if [ -f "$SCRIPT_DIR/keys/revenant-release.pub.example" ]; then
+  mkdir -p "$PATCH_ROOT/etc/revenant"
+  cp -f "$SCRIPT_DIR/keys/revenant-release.pub.example" "$PATCH_ROOT/etc/revenant/minisign.pub.example"
+  chmod 0644 "$PATCH_ROOT/etc/revenant/minisign.pub.example"
+fi
+if [ -f "$SCRIPT_DIR/keys/revenant-release.pub" ]; then
+  mkdir -p "$PATCH_ROOT/etc/revenant"
+  cp -f "$SCRIPT_DIR/keys/revenant-release.pub" "$PATCH_ROOT/etc/revenant/minisign.pub"
+  chmod 0644 "$PATCH_ROOT/etc/revenant/minisign.pub"
+fi
+if [ -f "$SCRIPT_DIR/OTA-SHA256SUMS" ]; then
+  cp -f "$SCRIPT_DIR/OTA-SHA256SUMS" "$PATCH_ROOT/usr/share/revenant/OTA-SHA256SUMS"
+fi
+if [ -f "$SCRIPT_DIR/OTA-SHA256SUMS.minisig" ]; then
+  cp -f "$SCRIPT_DIR/OTA-SHA256SUMS.minisig" "$PATCH_ROOT/usr/share/revenant/OTA-SHA256SUMS.minisig"
+  chmod 0644 "$PATCH_ROOT/usr/share/revenant/OTA-SHA256SUMS.minisig"
+fi
+if [ -x "$PATCH_ROOT/usr/local/bin/revenant-sbom" ] && [ -f "$PATCH_ROOT/var/lib/dpkg/status" ]; then
+  python3 "$PATCH_ROOT/usr/local/bin/revenant-sbom" --repo "$SCRIPT_DIR" --out-dir "$PATCH_ROOT/usr/local/share/doc/revenant-os/sbom" --dpkg-status "$PATCH_ROOT/var/lib/dpkg/status" 2>/dev/null || true
+fi
+for p3a_desk in revenant-health.desktop revenant-security.desktop; do
+  if [ -f "$SCRIPT_DIR/tools/$p3a_desk" ]; then
+    cp -f "$SCRIPT_DIR/tools/$p3a_desk" "$PATCH_ROOT/usr/share/applications/$p3a_desk"
+  fi
+done
+if [ -x "$PATCH_ROOT/usr/local/bin/bugalugs-handoff-init" ]; then
+  for hhome in "$PATCH_ROOT/etc/skel" "$PATCH_ROOT/home/user" "$PATCH_ROOT/home/revenant"; do
+    "$PATCH_ROOT/usr/local/bin/bugalugs-handoff-init" "$hhome" 2>/dev/null || true
+  done
+fi
+if [ -f "$SCRIPT_DIR/packs/electronics/parts_db.json" ]; then
+  mkdir -p "$PATCH_ROOT/usr/share/revenant/electronics"
+  cp -f "$SCRIPT_DIR/packs/electronics/parts_db.json" "$PATCH_ROOT/usr/share/revenant/electronics/parts_db.json"
+fi
+if [ -d "$SCRIPT_DIR/packs" ]; then
+  mkdir -p "$PATCH_ROOT/usr/share/revenant/packs/manifests" "$PATCH_ROOT/usr/share/revenant/packs/electronics" "$PATCH_ROOT/var/lib/revenant/packs"
+  cp -f "$SCRIPT_DIR/packs/manifests/"*.json "$PATCH_ROOT/usr/share/revenant/packs/manifests/" 2>/dev/null || true
+  cp -f "$SCRIPT_DIR/packs/electronics/parts_db.json" "$PATCH_ROOT/usr/share/revenant/packs/electronics/parts_db.json" 2>/dev/null || true
+  cp -f "$SCRIPT_DIR/packs/checksums.sha256" "$PATCH_ROOT/usr/share/revenant/packs/checksums.sha256" 2>/dev/null || true
+  if [ -f "$SCRIPT_DIR/packs/checksums.sha256.minisig" ]; then
+    cp -f "$SCRIPT_DIR/packs/checksums.sha256.minisig" "$PATCH_ROOT/usr/share/revenant/packs/checksums.sha256.minisig" 2>/dev/null || true
+    chmod 0644 "$PATCH_ROOT/usr/share/revenant/packs/checksums.sha256.minisig" 2>/dev/null || true
+  fi
+fi
+if [ -f "$SCRIPT_DIR/tools/revenant-first-run.desktop" ]; then
+  cp -f "$SCRIPT_DIR/tools/revenant-first-run.desktop" "$PATCH_ROOT/usr/share/applications/revenant-first-run.desktop"
+fi
+if [ -f "$SCRIPT_DIR/tools/revenant-first-run-autostart.desktop" ]; then
+  mkdir -p "$PATCH_ROOT/etc/xdg/autostart"
+  cp -f "$SCRIPT_DIR/tools/revenant-first-run-autostart.desktop" "$PATCH_ROOT/etc/xdg/autostart/revenant-first-run.desktop"
+fi
+
 for ddir in "$PATCH_ROOT/etc/skel/Desktop" "$PATCH_ROOT/root/Desktop" "$PATCH_ROOT/home/user/Desktop" "$PATCH_ROOT/home/revenant/Desktop"; do
   mkdir -p "$ddir"
   rm -f "$ddir/"pi*.desktop "$ddir/"*opencode*.desktop 2>/dev/null || true
   cp -f "$PATCH_ROOT/usr/share/applications/revenant-agent.desktop" "$ddir/Revenant_Agent.desktop" 2>/dev/null || true
   chmod +x "$ddir/Revenant_Agent.desktop" 2>/dev/null || true
+  if [ -f "$PATCH_ROOT/usr/share/applications/bugalugs-online.desktop" ]; then
+    cp -f "$PATCH_ROOT/usr/share/applications/bugalugs-online.desktop" "$ddir/Bugalugs_Online.desktop" 2>/dev/null || true
+    chmod +x "$ddir/Bugalugs_Online.desktop" 2>/dev/null || true
+  fi
 done
 
 # Install Agent Reach and Curated Field Skills
@@ -2992,8 +3453,8 @@ DESKEOF
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=Revenant Autonomous Agent
-Comment=Interactive Field Agent for Panasonic Toughbook
+Name=Revenant Local Agent (Offline)
+Comment=Interactive Local Qwen Field Agent for Panasonic Toughbook
 Exec=xfce4-terminal --title="Revenant Field Agent" --geometry=100x30 -e "/usr/local/bin/revenant-agent"
 Icon=terminal
 Terminal=false
@@ -3001,6 +3462,11 @@ StartupNotify=true
 Categories=System;Utility;Development;
 AGENTDESK_EOF
   chmod +x "$ddir/Revenant_Agent.desktop"
+
+  if [ -f "$PATCH_ROOT/usr/share/applications/bugalugs-online.desktop" ]; then
+    cp -f "$PATCH_ROOT/usr/share/applications/bugalugs-online.desktop" "$ddir/Bugalugs_Online.desktop"
+    chmod +x "$ddir/Bugalugs_Online.desktop"
+  fi
 
   cat << 'VOICEDESK_EOF' > "$ddir/Revenant_Voice.desktop"
 [Desktop Entry]
@@ -3061,6 +3527,7 @@ SHOW_TEXT() {
  Mod + Shift + q        Close the active window (like clicking the red X)
  Mod + m                Activate AI Voice Assistant (microphone prompt)
  Ctrl + Alt + m         Secondary Voice Assistant hotkey
+ Mod + b                Open Bugalugs Online (Muse) / Offline Fallback
  Mod + F1               Open this Quick Reference guide
  switch-to-xfce         Type in terminal to return to graphical XFCE desktop
  Mod + Shift + e        Log out / Exit i3 (click red bar at top to confirm)
@@ -3128,6 +3595,14 @@ mkdir -p "$PATCH_ROOT/usr/local/share/doc/revenant-os"
 if [ -f "$SCRIPT_DIR/docs/06-I3-USER-MANUAL.md" ]; then
   cp -f "$SCRIPT_DIR/docs/06-I3-USER-MANUAL.md" "$PATCH_ROOT/usr/local/share/doc/revenant-os/" 2>/dev/null || true
 fi
+if [ -f "$SCRIPT_DIR/docs/09-BUGALUGS-ONLINE.md" ]; then
+  cp -f "$SCRIPT_DIR/docs/09-BUGALUGS-ONLINE.md" "$PATCH_ROOT/usr/local/share/doc/revenant-os/" 2>/dev/null || true
+fi
+for doc_name in 10-BETA-ROADMAP.md 11-PACKS.md 12-FIRST-RUN.md 13-ELECTRONICS-BENCH.md 14-HEALTH-AND-SECURITY.md 15-FIELD-TOOLS.md 16-ACCESSIBILITY.md 17-BACKUP-AND-RESCUE.md 18-RELEASE-ENGINEERING.md 19-VM-TEST-CHECKLIST.md 20-RELEASE-PLAN.md; do
+  if [ -f "$SCRIPT_DIR/docs/$doc_name" ]; then
+    cp -f "$SCRIPT_DIR/docs/$doc_name" "$PATCH_ROOT/usr/local/share/doc/revenant-os/" 2>/dev/null || true
+  fi
+done
 
 mkdir -p "$PATCH_ROOT/usr/share/applications"
 cat << 'DESK_I3_EOF' > "$PATCH_ROOT/usr/share/applications/switch-to-i3.desktop"
@@ -3249,6 +3724,7 @@ XFPANEL_EOF
     <property name="custom" type="empty">
       <property name="&lt;Super&gt;m" type="string" value="/usr/local/bin/revenant-voice"/>
       <property name="&lt;Primary&gt;&lt;Alt&gt;m" type="string" value="/usr/local/bin/revenant-voice"/>
+      <property name="&lt;Super&gt;b" type="string" value="/usr/local/bin/bugalugs"/>
     </property>
   </property>
 </channel>
@@ -3263,16 +3739,20 @@ SHORTCUTS_EOF
   sed -i '/Revenant OS Voice Assistant Hotkeys/d' "$u_home/.config/i3/config" 2>/dev/null || true
   sed -i '/Revenant OS Hotkeys & Quick Reference/d' "$u_home/.config/i3/config" 2>/dev/null || true
   sed -i '/revenant-agent/d' "$u_home/.config/i3/config" 2>/dev/null || true
+  sed -i '/\/usr\/local\/bin\/bugalugs/d' "$u_home/.config/i3/config" 2>/dev/null || true
+  sed -i '/revenant-first-run/d' "$u_home/.config/i3/config" 2>/dev/null || true
   cat << 'I3_HOTKEY' >> "$u_home/.config/i3/config"
 
 # Revenant OS Hotkeys & Quick Reference
 bindsym $mod+m exec --no-startup-id /usr/local/bin/revenant-voice
 bindsym Mod1+Control+m exec --no-startup-id /usr/local/bin/revenant-voice
+bindsym $mod+b exec --no-startup-id /usr/local/bin/bugalugs
 bindsym $mod+Shift+a exec --no-startup-id xfce4-terminal --title="Revenant Field Agent" --geometry=105x32 -e "revenant-agent"
 bindsym $mod+Shift+m exec --no-startup-id xfce4-terminal --title="Revenant Motor Mechanic" --geometry=105x32 -e "revenant-agent --mode mechanic"
 bindsym $mod+Shift+e exec --no-startup-id xfce4-terminal --title="Revenant Electronics Specialist" --geometry=105x32 -e "revenant-agent --mode electronics"
 bindsym $mod+Shift+s exec --no-startup-id xfce4-terminal --title="Revenant System Admin" --geometry=105x32 -e "revenant-agent --mode sysadmin"
 bindsym $mod+F1 exec --no-startup-id /usr/local/bin/revenant-i3-help
+exec --no-startup-id /usr/local/bin/revenant-first-run --autostart
 I3_HOTKEY
 done
 
@@ -3294,12 +3774,13 @@ AUDIO_AUTO_EOF
 chown -R 1001:1001 "$PATCH_ROOT/home/user" 2>/dev/null || true
 chown -R 1000:1000 "$PATCH_ROOT/home/revenant" 2>/dev/null || true
 
-echo "[*] Configuring UFW firewall rules..."
+echo "[*] Configuring UFW firewall rules (SSH installed, disabled by default on new installs)..."
 chroot "$PATCH_ROOT" ufw default deny incoming 2>/dev/null || true
 chroot "$PATCH_ROOT" ufw default allow outgoing 2>/dev/null || true
-chroot "$PATCH_ROOT" ufw allow 22/tcp 2>/dev/null || true
+chroot "$PATCH_ROOT" ufw delete allow 22/tcp 2>/dev/null || true
 chroot "$PATCH_ROOT" ufw --force enable 2>/dev/null || true
 chroot "$PATCH_ROOT" systemctl enable ufw 2>/dev/null || true
+chroot "$PATCH_ROOT" systemctl disable ssh ssh.socket 2>/dev/null || true
 
 echo "[*] Ensuring live environment sudoers and default passwords..."
 LIVE_HASH=$(openssl passwd -6 "revenant")
@@ -3382,7 +3863,7 @@ zenity --question --title="Confirm Installation" \
   --ok-label="Yes, Erase & Install" --cancel-label="Cancel" || exit 0
 
 LOG="/tmp/revenant_install.log"
-echo "=== Revenant OS 1.1 (Build 20.4) Installation Started ===" > "$LOG"
+echo "=== Revenant OS 1.2 (Build 22.0) Installation Started ===" > "$LOG"
 date >> "$LOG"
 
 (
@@ -3488,6 +3969,13 @@ if [ -f "/mnt/target/etc/skel/Desktop/Revenant_Agent.desktop" ]; then
   cp -a "/mnt/target/etc/skel/Desktop/Revenant_Agent.desktop" "/mnt/target/home/$NEW_USER/Desktop/"
   chmod +x "/mnt/target/home/$NEW_USER/Desktop/Revenant_Agent.desktop"
 fi
+if [ -f "/mnt/target/etc/skel/Desktop/Bugalugs_Online.desktop" ]; then
+  cp -a "/mnt/target/etc/skel/Desktop/Bugalugs_Online.desktop" "/mnt/target/home/$NEW_USER/Desktop/"
+  chmod +x "/mnt/target/home/$NEW_USER/Desktop/Bugalugs_Online.desktop"
+fi
+if [ -x /mnt/target/usr/local/bin/bugalugs-handoff-init ]; then
+  /mnt/target/usr/local/bin/bugalugs-handoff-init "/mnt/target/home/$NEW_USER" 2>/dev/null || true
+fi
 # Clean up any legacy session switch, opencode, or pi shortcuts from installed desktops
 rm -f "/mnt/target/home/$NEW_USER/Desktop/Switch_to_"*.desktop "/mnt/target/home/$NEW_USER/Desktop/switch-to-"*.desktop "/mnt/target/home/$NEW_USER/Desktop/"*opencode*.desktop "/mnt/target/home/$NEW_USER/Desktop/"*OpenCode*.desktop "/mnt/target/home/$NEW_USER/Desktop/"pi*.desktop 2>/dev/null || true
 rm -f "/mnt/target/etc/skel/Desktop/Switch_to_"*.desktop "/mnt/target/etc/skel/Desktop/switch-to-"*.desktop "/mnt/target/etc/skel/Desktop/"*opencode*.desktop "/mnt/target/etc/skel/Desktop/"*OpenCode*.desktop "/mnt/target/etc/skel/Desktop/"pi*.desktop 2>/dev/null || true
@@ -3504,16 +3992,20 @@ for i3_cfg in /mnt/target/etc/i3/config /mnt/target/etc/skel/.config/i3/config /
     sed -i '/Revenant OS Voice Assistant Hotkeys/d' "$i3_cfg" 2>/dev/null || true
     sed -i '/Revenant OS Hotkeys & Quick Reference/d' "$i3_cfg" 2>/dev/null || true
     sed -i '/revenant-agent/d' "$i3_cfg" 2>/dev/null || true
+    sed -i '/\/usr\/local\/bin\/bugalugs/d' "$i3_cfg" 2>/dev/null || true
+    sed -i '/revenant-first-run/d' "$i3_cfg" 2>/dev/null || true
     cat << 'I3_HOTKEY' >> "$i3_cfg"
 
 # Revenant OS Hotkeys & Quick Reference
 bindsym $mod+m exec --no-startup-id /usr/local/bin/revenant-voice
 bindsym Mod1+Control+m exec --no-startup-id /usr/local/bin/revenant-voice
+bindsym $mod+b exec --no-startup-id /usr/local/bin/bugalugs
 bindsym $mod+Shift+a exec --no-startup-id xfce4-terminal --title="Revenant Field Agent" --geometry=105x32 -e "revenant-agent"
 bindsym $mod+Shift+m exec --no-startup-id xfce4-terminal --title="Revenant Motor Mechanic" --geometry=105x32 -e "revenant-agent --mode mechanic"
 bindsym $mod+Shift+e exec --no-startup-id xfce4-terminal --title="Revenant Electronics Specialist" --geometry=105x32 -e "revenant-agent --mode electronics"
 bindsym $mod+Shift+s exec --no-startup-id xfce4-terminal --title="Revenant System Admin" --geometry=105x32 -e "revenant-agent --mode sysadmin"
 bindsym $mod+F1 exec --no-startup-id /usr/local/bin/revenant-i3-help
+exec --no-startup-id /usr/local/bin/revenant-first-run --autostart
 I3_HOTKEY
   fi
 done
@@ -3712,12 +4204,13 @@ CFG_EOF
 
 chroot /mnt/target update-initramfs -u -k all >> "$LOG" 2>&1 || true
 
-echo "88"; echo "# Configuring hardened firewall (UFW)..."
+echo "88"; echo "# Configuring hardened firewall (UFW; SSH disabled by default)..."
 chroot /mnt/target ufw default deny incoming >> "$LOG" 2>&1 || true
 chroot /mnt/target ufw default allow outgoing >> "$LOG" 2>&1 || true
-chroot /mnt/target ufw allow 22/tcp >> "$LOG" 2>&1 || true
+chroot /mnt/target ufw delete allow 22/tcp >> "$LOG" 2>&1 || true
 chroot /mnt/target ufw --force enable >> "$LOG" 2>&1 || true
 chroot /mnt/target systemctl enable ufw >> "$LOG" 2>&1 || true
+chroot /mnt/target systemctl disable ssh ssh.socket >> "$LOG" 2>&1 || true
 
 echo "90"; echo "# Installing GRUB bootloader..."
 grub-install --target=i386-pc --boot-directory=/mnt/target/boot --recheck "$DRIVE" >> "$LOG" 2>&1 || true
@@ -3744,7 +4237,7 @@ insmod ext2
 set root='hd0,msdos1'
 search --no-floppy --fs-uuid --set=root $UUID
 
-menuentry "Revenant OS 1.1 (Build 20.4) - Agentic Linux" --class debian --class gnu-linux --class gnu --class os {
+menuentry "Revenant OS 1.2 (Build 22.0) - Agentic Linux" --class debian --class gnu-linux --class gnu --class os {
     insmod gzio
     insmod part_msdos
     insmod ext2
@@ -3753,7 +4246,7 @@ menuentry "Revenant OS 1.1 (Build 20.4) - Agentic Linux" --class debian --class 
     initrd /boot/$INITRD
 }
 
-menuentry "Revenant OS 1.1 (Build 20.4) (Recovery Mode)" --class debian --class gnu-linux --class gnu --class os {
+menuentry "Revenant OS 1.2 (Build 22.0) (Recovery Mode)" --class debian --class gnu-linux --class gnu --class os {
     insmod gzio
     insmod part_msdos
     insmod ext2
@@ -3777,11 +4270,11 @@ umount -l /mnt/target/dev 2>/dev/null || true
 umount -l /mnt/target 2>/dev/null || true
 
 echo "100"; echo "# Installation Complete!"
-) | zenity --progress --title="Installing Revenant OS 1.1 (Build 21.2)" --text="Starting installation..." --percentage=0 --auto-close
+) | zenity --progress --title="Installing Revenant OS 1.2 (Build 22.0)" --text="Starting installation..." --percentage=0 --auto-close
 
 if [ -f "$LOG" ] && grep -iq "Installing for i386-pc platform" "$LOG"; then
   zenity --info --title="Success" \
-    --text="<b>Revenant OS 1.1 (Build 21.2) has been successfully installed to $DRIVE!</b>\n\nYou can now reboot and remove the USB drive."
+    --text="<b>Revenant OS 1.2 (Build 22.0) has been successfully installed to $DRIVE!</b>\n\nYou can now reboot and remove the USB drive."
 else
   zenity --error --title="Error" \
     --text="An error occurred during installation. Check /tmp/revenant_install.log or the target drive."
@@ -3831,7 +4324,11 @@ mount --bind /proc "$PATCH_ROOT/proc" 2>/dev/null || true
 mount --bind /sys "$PATCH_ROOT/sys" 2>/dev/null || true
 mount --bind /dev "$PATCH_ROOT/dev" 2>/dev/null || true
 cp /etc/resolv.conf "$PATCH_ROOT/etc/resolv.conf" 2>/dev/null || true
-DEBIAN_FRONTEND=noninteractive chroot "$PATCH_ROOT" bash -c "apt-get -o Acquire::http::Timeout=15 update -qq && apt-get -o Acquire::http::Timeout=15 install -y --no-install-recommends libhamlib-utils rtl-sdr direwolf gpsd gpsd-clients chrony && apt-get clean && rm -rf /var/lib/apt/lists/*" >/dev/null 2>&1 || true
+mkdir -p "$PATCH_ROOT/usr/sbin"
+printf '#!/bin/sh\nexit 101\n' > "$PATCH_ROOT/usr/sbin/policy-rc.d"
+chmod +x "$PATCH_ROOT/usr/sbin/policy-rc.d"
+DEBIAN_FRONTEND=noninteractive timeout 180 chroot "$PATCH_ROOT" bash -c "apt-get -o Acquire::http::Timeout=15 update -qq && apt-get -o Acquire::http::Timeout=15 install -y --no-install-recommends libhamlib-utils rtl-sdr direwolf gpsd gpsd-clients chrony && apt-get clean && rm -rf /var/lib/apt/lists/*" </dev/null >/dev/null 2>&1 || true
+rm -f "$PATCH_ROOT/usr/sbin/policy-rc.d"
 umount -l "$PATCH_ROOT/dev" 2>/dev/null || true
 umount -l "$PATCH_ROOT/sys" 2>/dev/null || true
 umount -l "$PATCH_ROOT/proc" 2>/dev/null || true
@@ -3873,12 +4370,12 @@ if background_image /boot/grub/splash.png; then
   set color_highlight=cyan/black
 fi
 
-menuentry "Revenant OS 1.1 (Build 21.2) - Unified Field Agent (Offline Voice + Local 3B + OpenViking Memory)" {
+menuentry "Revenant OS 1.2 (Build 22.0) - Unified Field Agent (Offline Voice + Local AI + OpenViking Memory)" {
     linux /live/vmlinuz boot=live components username=user hostname=revenant quiet splash
     initrd /live/initrd.img
 }
 
-menuentry "Revenant OS 1.1 (Build 21.2) (Safe Graphics / Failsafe)" {
+menuentry "Revenant OS 1.2 (Build 22.0) (Safe Graphics / Failsafe)" {
     linux /live/vmlinuz boot=live components username=user hostname=revenant nomodeset
     initrd /live/initrd.img
 }
@@ -3887,9 +4384,36 @@ EOF
 echo "[*] Packaging patched SquashFS (xz compression)..."
 mksquashfs "$PATCH_ROOT" "$WORKSPACE_DIR/image/live/filesystem.squashfs" -comp xz -b 1M
 
-echo "[*] Building 1.1 Build 21.2 ISO with hybrid bootloader..."
-TMP_ISO="/var/tmp/revenant_os_1.1_build21.2.iso"
-grub-mkrescue -o "$TMP_ISO" "$WORKSPACE_DIR/image" --product-name="Revenant OS" --product-version="1.1 (Build 21.2)"
+check_iso_size_budget() {
+  local sqfs_path="$1"
+  local warn_bytes=3758096384   # 3.50 GiB
+  local fail_bytes=4133906022   # 3.85 GiB
+  local limit_bytes=4294967295  # 4.00 GiB ISO-9660 single-file ceiling
+  local sz_bytes="${REVENANT_TEST_SQUASHFS_BYTES:-}"
+  if [ -z "$sz_bytes" ]; then
+    sz_bytes=$(stat -c '%s' "$sqfs_path")
+  fi
+  local headroom_mb=$(( (limit_bytes - sz_bytes) / 1048576 ))
+  local sz_mb=$(( sz_bytes / 1048576 ))
+  echo "[*] SquashFS size: ${sz_mb} MiB (${sz_bytes} bytes) | Headroom before 4 GiB ceiling: ${headroom_mb} MiB"
+  if [ "$sz_bytes" -ge "$fail_bytes" ]; then
+    echo "[!] ERROR: SquashFS exceeds 3.85 GiB budget (${sz_bytes} >= ${fail_bytes}). Move large packages into optional packs before building." >&2
+    return 1
+  elif [ "$sz_bytes" -ge "$warn_bytes" ]; then
+    echo "[!] WARNING: SquashFS exceeds 3.50 GiB warning threshold (${sz_bytes} >= ${warn_bytes})." >&2
+  fi
+  return 0
+}
+check_iso_size_budget "$WORKSPACE_DIR/image/live/filesystem.squashfs"
+
+if [ -x "$SCRIPT_DIR/tools/revenant-build-record" ]; then
+  SQFS_BYTES=$(stat -c '%s' "$WORKSPACE_DIR/image/live/filesystem.squashfs" 2>/dev/null || echo 0)
+  python3 "$SCRIPT_DIR/tools/revenant-build-record" --repo "$SCRIPT_DIR" --out-dir "$SCRIPT_DIR/docs/build-records" --models-dir "$PATCH_ROOT/opt/models" --dpkg-status "$PATCH_ROOT/var/lib/dpkg/status" --squashfs-bytes "$SQFS_BYTES" 2>/dev/null || true
+fi
+
+echo "[*] Building 1.2 Build 22.0 ISO with hybrid bootloader..."
+TMP_ISO="/var/tmp/revenant_os_1.2_build22.0.iso"
+grub-mkrescue -o "$TMP_ISO" "$WORKSPACE_DIR/image" --product-name="Revenant OS" --product-version="1.2 (Build 22.0)"
 cp -f "$TMP_ISO" "$ISO_TARGET"
 cp -f "$TMP_ISO" "$ISO_ALIAS"
 rm -f "$TMP_ISO"
@@ -3897,6 +4421,6 @@ rm -f "$TMP_ISO"
 echo "[*] Cleaning up workspace..."
 rm -rf "$WORKSPACE_DIR" "$PATCH_ROOT"
 
-echo "[*] Build Complete! Revenant OS 1.1 (Build 21.2) ISO ready at: $ISO_TARGET"
+echo "[*] Build Complete! Revenant OS 1.2 (Build 22.0) ISO ready at: $ISO_TARGET"
 ls -lh "$ISO_TARGET" "$ISO_ALIAS"
 

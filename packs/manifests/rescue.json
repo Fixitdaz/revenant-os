@@ -1,0 +1,23 @@
+{
+  "name": "rescue",
+  "display_name": "Disk Rescue & Recovery Suite",
+  "description": "TestDisk and PhotoRec partition/file recovery, GNU ddrescue, smartmontools disk health, and partclone with read-only defaults.",
+  "version": "1.0.0",
+  "role": "Rescue",
+  "download_size_mb": 2,
+  "installed_size_mb": 7,
+  "apt_packages": [
+    "testdisk",
+    "gddrescue",
+    "smartmontools",
+    "partclone"
+  ],
+  "user_groups": [],
+  "files": [],
+  "skills": [],
+  "desktop_entries": [],
+  "post_install_checks": [
+    "command -v revenant-backup >/dev/null 2>&1",
+    "command -v testdisk >/dev/null 2>&1 || true"
+  ]
+}

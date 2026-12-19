@@ -1,0 +1,183 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# Revenant OS - Optional Tailscale Reverse Bridge for Bugalugs Online
+# Author: fixitdaztv
+# Date: 2026-12-19
+#
+# Optional phase-two helper. Off by default.
+# Never auto-joins a tailnet on boot and never enables Tailscale Funnel.
+# ==============================================================================
+set -euo pipefail
+
+DOC_PATH="/usr/local/share/doc/revenant-os/09-BUGALUGS-ONLINE.md"
+
+print_help() {
+  cat << 'EOF'
+Usage: bugalugs-bridge <command>
+
+Manage the optional private Tailscale bridge between your Toughbook and your
+Muse device. Tailscale is off by default and never auto-joins on boot.
+
+Commands:
+  setup     Check Tailscale, optionally install on demand, and confirm tailscale up
+  status    Show Tailscale installation, service, connection, and Funnel status
+  down      Disconnect this Toughbook from the tailnet (tailscale down)
+  -h, --help  Show this help message and exit
+EOF
+}
+
+run_as_root() {
+  if [ "$EUID" -eq 0 ]; then
+    "$@"
+  elif command -v sudo >/dev/null 2>&1; then
+    sudo "$@"
+  else
+    echo "Error: root privileges or sudo are required for this command." >&2
+    return 1
+  fi
+}
+
+install_tailscale_on_demand() {
+  echo "Tailscale is not installed on this Toughbook."
+  echo ""
+  echo "Before installing, review what this adds:"
+  echo "  - Download size   : ~23 MB to 30 MB"
+  echo "  - Installed size  : ~44 MB to 55 MB on disk"
+  echo "  - Dependencies    : pulls iptables (plus standard libc6 and iproute2)"
+  echo "  - Apt repository  : adds https://pkgs.tailscale.com/stable/debian/bookworm.list"
+  echo "                      and its signing key to /usr/share/keyrings/"
+  echo ""
+
+  local confirm=""
+  printf "Type YES to install Tailscale now (anything else cancels): "
+  read -r confirm || true
+  if [ "$confirm" != "YES" ]; then
+    echo "Cancelled. Tailscale was not installed."
+    return 1
+  fi
+
+  if ! command -v curl >/dev/null 2>&1; then
+    echo "Error: curl is required to fetch the Tailscale repository key." >&2
+    return 1
+  fi
+
+  echo "[*] Adding official Tailscale Debian Bookworm repository..."
+  run_as_root mkdir -p --mode=0755 /usr/share/keyrings
+  curl -fsSL https://pkgs.tailscale.com/stable/debian/bookworm.noarmor.gpg | \
+    run_as_root tee /usr/share/keyrings/tailscale-archive-keyring.gpg >/dev/null
+  curl -fsSL https://pkgs.tailscale.com/stable/debian/bookworm.tailscale-keyring.list | \
+    run_as_root tee /etc/apt/sources.list.d/tailscale.list >/dev/null
+
+  echo "[*] Installing tailscale package..."
+  run_as_root apt-get update
+  run_as_root apt-get install -y tailscale
+  echo "[+] Tailscale installed."
+}
+
+cmd_setup() {
+  if ! command -v tailscale >/dev/null 2>&1; then
+    install_tailscale_on_demand
+  else
+    echo "[+] Tailscale is already installed: $(command -v tailscale)"
+  fi
+
+  echo ""
+  echo "What 'tailscale up' will do:"
+  echo "  1. Start the tailscaled daemon if it is not running."
+  echo "  2. Connect this Toughbook to your private Tailscale tailnet."
+  echo "  3. Print a login URL so you can approve this device in your Tailscale account."
+  echo "  4. Tailscale Funnel is NOT enabled and no services are exposed to the public internet."
+  echo ""
+  echo "Before allowing Muse to reach SSH or local services, review the recommended"
+  echo "Tailscale ACLs and SSH key-only hardening steps in:"
+  echo "  ${DOC_PATH}"
+  echo ""
+
+  local confirm_up=""
+  printf "Type YES to run 'tailscale up' now (anything else cancels): "
+  read -r confirm_up || true
+  if [ "$confirm_up" != "YES" ]; then
+    echo "Cancelled. This Toughbook has not joined any tailnet."
+    return 0
+  fi
+
+  if command -v systemctl >/dev/null 2>&1; then
+    run_as_root systemctl enable --now tailscaled >/dev/null 2>&1 || true
+  fi
+  run_as_root tailscale up
+}
+
+cmd_status() {
+  echo "Bugalugs Tailscale Bridge Status"
+
+  if ! command -v tailscale >/dev/null 2>&1; then
+    echo "  Tailscale : not installed (off by default)"
+    echo "  Funnel    : off"
+    return 0
+  fi
+
+  echo "  Tailscale : installed ($(command -v tailscale))"
+
+  if command -v systemctl >/dev/null 2>&1; then
+    local svc_state="inactive"
+    svc_state="$(systemctl is-active tailscaled 2>/dev/null || echo "inactive")"
+    echo "  Daemon    : ${svc_state}"
+  fi
+
+  local ts_ip=""
+  if ts_ip="$(tailscale ip -4 2>/dev/null | head -n 1)" && [ -n "$ts_ip" ]; then
+    echo "  Tailnet   : connected (${ts_ip})"
+  else
+    echo "  Tailnet   : disconnected"
+  fi
+
+  if tailscale funnel status >/dev/null 2>&1; then
+    local funnel_out=""
+    funnel_out="$(tailscale funnel status 2>/dev/null || true)"
+    if [ -n "$funnel_out" ] && ! echo "$funnel_out" | grep -qi "No serve config"; then
+      echo "  Funnel    : active (WARNING: review with 'tailscale funnel reset')"
+    else
+      echo "  Funnel    : off"
+    fi
+  else
+    echo "  Funnel    : off"
+  fi
+}
+
+cmd_down() {
+  if ! command -v tailscale >/dev/null 2>&1; then
+    echo "Tailscale is not installed."
+    return 0
+  fi
+
+  run_as_root tailscale down
+  echo "[+] Tailscale disconnected."
+}
+
+main() {
+  local action="${1:-}"
+  case "$action" in
+    setup)
+      cmd_setup
+      ;;
+    status)
+      cmd_status
+      ;;
+    down)
+      cmd_down
+      ;;
+    -h|--help|"")
+      print_help
+      if [ -z "$action" ]; then
+        exit 0
+      fi
+      ;;
+    *)
+      echo "Unknown command: $action" >&2
+      echo "Run 'bugalugs-bridge --help' for usage." >&2
+      exit 2
+      ;;
+  esac
+}
+
+main "$@"

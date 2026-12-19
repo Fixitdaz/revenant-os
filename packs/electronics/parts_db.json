@@ -1,0 +1,730 @@
+{
+  "schema_version": 1,
+  "parts": [
+    {
+      "part": "74HC00",
+      "aliases": ["SN74HC00", "74HC00N"],
+      "family": "74HC CMOS Logic",
+      "function": "Quad 2-input NAND gate",
+      "source": "curated database",
+      "supply": "2.0 V to 6.0 V",
+      "ratings": "Typical propagation delay ~8 ns at 5 V; +/-25 mA max output clamp",
+      "pinouts": {
+        "DIP-14": "1:1A, 2:1B, 3:1Y, 4:2A, 5:2B, 6:2Y, 7:GND, 8:3Y, 9:3A, 10:3B, 11:4Y, 12:4A, 13:4B, 14:VCC"
+      },
+      "notes": "CMOS input thresholds (~30%/70% VCC). Tie unused inputs to VCC or GND.",
+      "substitutes": [
+        {"part": "74HCT00", "checks": "voltage (4.5-5.5V only), TTL input thresholds, pinout DIP-14, speed"}
+      ]
+    },
+    {
+      "part": "74HCT00",
+      "aliases": ["SN74HCT00"],
+      "family": "74HCT CMOS Logic (TTL-compatible)",
+      "function": "Quad 2-input NAND gate with TTL-compatible inputs",
+      "source": "curated database",
+      "supply": "4.5 V to 5.5 V",
+      "ratings": "VIH >= 2.0 V, VIL <= 0.8 V; good 3.3 V to 5 V level translator",
+      "pinouts": {
+        "DIP-14": "1:1A, 2:1B, 3:1Y, 4:2A, 5:2B, 6:2Y, 7:GND, 8:3Y, 9:3A, 10:3B, 11:4Y, 12:4A, 13:4B, 14:VCC"
+      },
+      "notes": "5 V supply only. Useful when driving 5 V logic from 3.3 V MCU outputs."
+    },
+    {
+      "part": "74LS00",
+      "aliases": ["SN74LS00"],
+      "family": "74LS Low-Power Schottky TTL",
+      "function": "Quad 2-input NAND gate",
+      "source": "curated database",
+      "supply": "4.75 V to 5.25 V",
+      "ratings": "IOL 8 mA, IOH -0.4 mA; typical delay ~9 ns",
+      "pinouts": {
+        "DIP-14": "1:1A, 2:1B, 3:1Y, 4:2A, 5:2B, 6:2Y, 7:GND, 8:3Y, 9:3A, 10:3B, 11:4Y, 12:4A, 13:4B, 14:VCC"
+      },
+      "notes": "Asymmetric drive (sinks more than it sources). Tight 5 V supply tolerance."
+    },
+    {
+      "part": "74HC04",
+      "aliases": ["SN74HC04"],
+      "family": "74HC CMOS Logic",
+      "function": "Hex inverter",
+      "source": "curated database",
+      "supply": "2.0 V to 6.0 V",
+      "ratings": "6 independent inverters; +/-4 mA standard output at 5 V",
+      "pinouts": {
+        "DIP-14": "1:1A, 2:1Y, 3:2A, 4:2Y, 5:3A, 6:3Y, 7:GND, 8:4Y, 9:4A, 10:5Y, 11:5A, 12:6Y, 13:6A, 14:VCC"
+      },
+      "notes": "For slow or noisy edges, use 74HC14 Schmitt-trigger inverter instead."
+    },
+    {
+      "part": "74HC08",
+      "aliases": ["SN74HC08"],
+      "family": "74HC CMOS Logic",
+      "function": "Quad 2-input AND gate",
+      "source": "curated database",
+      "supply": "2.0 V to 6.0 V",
+      "ratings": "Same pinout pattern as 74HC00",
+      "pinouts": {
+        "DIP-14": "1:1A, 2:1B, 3:1Y, 4:2A, 5:2B, 6:2Y, 7:GND, 8:3Y, 9:3A, 10:3B, 11:4Y, 12:4A, 13:4B, 14:VCC"
+      },
+      "notes": "Tie unused inputs to VCC or GND."
+    },
+    {
+      "part": "74HC14",
+      "aliases": ["SN74HC14"],
+      "family": "74HC CMOS Logic",
+      "function": "Hex inverting Schmitt trigger",
+      "source": "curated database",
+      "supply": "2.0 V to 6.0 V",
+      "ratings": "Hysteresis typically ~0.9 V at 4.5 V; clean slow/noisy edges",
+      "pinouts": {
+        "DIP-14": "1:1A, 2:1Y, 3:2A, 4:2Y, 5:3A, 6:3Y, 7:GND, 8:4Y, 9:4A, 10:5Y, 11:5A, 12:6Y, 13:6A, 14:VCC"
+      },
+      "notes": "Common for switch debouncing and RC relaxation oscillators."
+    },
+    {
+      "part": "74HC32",
+      "aliases": ["SN74HC32"],
+      "family": "74HC CMOS Logic",
+      "function": "Quad 2-input OR gate",
+      "source": "curated database",
+      "supply": "2.0 V to 6.0 V",
+      "ratings": "4 independent 2-input OR gates",
+      "pinouts": {
+        "DIP-14": "1:1A, 2:1B, 3:1Y, 4:2A, 5:2B, 6:2Y, 7:GND, 8:3Y, 9:3A, 10:3B, 11:4Y, 12:4A, 13:4B, 14:VCC"
+      },
+      "notes": "Tie unused inputs to VCC or GND."
+    },
+    {
+      "part": "74HC595",
+      "aliases": ["SN74HC595"],
+      "family": "74HC CMOS Logic",
+      "function": "8-bit serial-in, parallel-out shift register with output latches",
+      "source": "curated database",
+      "supply": "2.0 V to 6.0 V",
+      "ratings": "35 mA max per output pin, 70 mA max total VCC/GND current",
+      "pinouts": {
+        "DIP-16": "1:QB, 2:QC, 3:QD, 4:QE, 5:QF, 6:QG, 7:QH, 8:GND, 9:QH', 10:SRCLR(active low), 11:SRCLK, 12:RCLK, 13:OE(active low), 14:SER, 15:QA, 16:VCC"
+      },
+      "notes": "Do not exceed 70 mA total package current when driving multiple LEDs."
+    },
+    {
+      "part": "74HC165",
+      "aliases": ["SN74HC165"],
+      "family": "74HC CMOS Logic",
+      "function": "8-bit parallel-load serial-out shift register",
+      "source": "curated database",
+      "supply": "2.0 V to 6.0 V",
+      "ratings": "Complements 74HC595 for reading 8 digital inputs over SPI-like pins",
+      "pinouts": {
+        "DIP-16": "1:SH/LD(active low load), 2:CLK, 3:E, 4:F, 5:G, 6:H, 7:QH_bar, 8:GND, 9:QH, 10:SER, 11:A, 12:B, 13:C, 14:D, 15:CLK_INH, 16:VCC"
+      },
+      "notes": "Pull SH/LD low briefly to latch parallel inputs A-H, then clock out on QH."
+    },
+    {
+      "part": "CD4011",
+      "aliases": ["CD4011BE", "4011"],
+      "family": "CD4000 CMOS Logic",
+      "function": "Quad 2-input NAND gate",
+      "source": "curated database",
+      "supply": "3.0 V to 15.0 V (abs max 18 V)",
+      "ratings": "Very low static current; weak output drive (~1-3 mA at 5 V)",
+      "pinouts": {
+        "DIP-14": "1:A, 2:B, 3:J=!(AB), 4:K=!(CD), 5:C, 6:D, 7:VSS, 8:E, 9:F, 10:L=!(EF), 11:M=!(GH), 12:G, 13:H, 14:VDD"
+      },
+      "notes": "Pinout differs from 74xx00! Outputs 3,4,10,11 vs 3,6,8,11."
+    },
+    {
+      "part": "CD4017",
+      "aliases": ["CD4017BE", "4017"],
+      "family": "CD4000 CMOS Logic",
+      "function": "5-stage Johnson decade counter with 10 decoded outputs",
+      "source": "curated database",
+      "supply": "3.0 V to 15.0 V",
+      "ratings": "Max clock ~2-5 MHz depending on VDD",
+      "pinouts": {
+        "DIP-16": "1:Q5, 2:Q1, 3:Q0, 4:Q2, 5:Q6, 6:Q7, 7:Q3, 8:VSS, 9:Q8, 10:Q4, 11:Q9, 12:CO, 13:CLKEN, 14:CLK, 15:RST, 16:VDD"
+      },
+      "notes": "Debounce mechanical clock switches; tie RST and CLKEN low for normal counting."
+    },
+    {
+      "part": "CD4040",
+      "aliases": ["CD4040BE", "4040"],
+      "family": "CD4000 CMOS Logic",
+      "function": "12-stage binary ripple counter",
+      "source": "curated database",
+      "supply": "3.0 V to 15.0 V",
+      "ratings": "Divides clock by up to 4096 (2^12)",
+      "pinouts": {
+        "DIP-16": "1:Q12, 2:Q6, 3:Q5, 4:Q7, 5:Q4, 6:Q3, 7:Q2, 8:VSS, 9:Q1, 10:CLK, 11:RST, 12:Q9, 13:Q8, 14:Q10, 15:Q11, 16:VDD"
+      },
+      "notes": "Advances on negative clock edge; active-high reset."
+    },
+    {
+      "part": "CD4066",
+      "aliases": ["CD4066BE", "4066"],
+      "family": "CD4000 CMOS Analog Switch",
+      "function": "Quad bilateral analog/digital switch",
+      "source": "curated database",
+      "supply": "3.0 V to 15.0 V",
+      "ratings": "Typical RON ~125 ohm at 15 V, higher at 5 V",
+      "pinouts": {
+        "DIP-14": "1:IN/OUT1, 2:OUT/IN1, 3:OUT/IN2, 4:IN/OUT2, 5:CTRL2, 6:CTRL3, 7:VSS, 8:IN/OUT3, 9:OUT/IN3, 10:OUT/IN4, 11:IN/OUT4, 12:CTRL4, 13:CTRL1, 14:VDD"
+      },
+      "notes": "Analog signal must stay within VSS..VDD."
+    },
+    {
+      "part": "CD4093",
+      "aliases": ["CD4093BE", "4093"],
+      "family": "CD4000 CMOS Logic",
+      "function": "Quad 2-input Schmitt-trigger NAND gate",
+      "source": "curated database",
+      "supply": "3.0 V to 15.0 V",
+      "ratings": "Schmitt hysteresis on all inputs",
+      "pinouts": {
+        "DIP-14": "1:A, 2:B, 3:J, 4:K, 5:C, 6:D, 7:VSS, 8:E, 9:F, 10:L, 11:M, 12:G, 13:H, 14:VDD"
+      },
+      "notes": "Follows CD4011 pinout, not 74HC00."
+    },
+    {
+      "part": "NE555",
+      "aliases": ["LM555", "SE555", "555", "TLC555"],
+      "family": "Timer IC",
+      "function": "Precision single timer (astable / monostable / PWM)",
+      "source": "curated database",
+      "supply": "4.5 V to 16 V (bipolar NE555); 2 V to 15 V (CMOS TLC555)",
+      "ratings": "Output source/sink up to 200 mA (bipolar); CMOS variants ~10-50 mA",
+      "pinouts": {
+        "DIP-8": "1:GND, 2:TRIG, 3:OUT, 4:RESET, 5:CTRL, 6:THRESH, 7:DISCH, 8:VCC"
+      },
+      "notes": "Bypass CTRL (pin 5) to GND with 10 nF and decouple VCC (pin 8) with 100 nF + 10 uF to stop supply glitches.",
+      "substitutes": [
+        {"part": "TLC555", "checks": "lower output drive (~10-50 mA vs 200 mA), lower supply current, pinout DIP-8"}
+      ]
+    },
+    {
+      "part": "LM358",
+      "aliases": ["LM358N", "LM358P"],
+      "family": "Dual Op-Amp",
+      "function": "Dual general-purpose single-supply op-amp",
+      "source": "curated database",
+      "supply": "3.0 V to 32 V single (or +/-1.5 V to +/-16 V)",
+      "ratings": "Input includes GND (0 V to VCC-1.5 V); output swings 0 V to ~VCC-1.5 V; ~1 MHz GBW",
+      "pinouts": {
+        "DIP-8": "1:OUT1, 2:IN1-, 3:IN1+, 4:GND/V-, 5:IN2+, 6:IN2-, 7:OUT2, 8:VCC/V+"
+      },
+      "notes": "Not rail-to-rail output: output tops out ~1.5 V below VCC. Crossover distortion near GND under light sinking loads."
+    },
+    {
+      "part": "LM324",
+      "aliases": ["LM324N"],
+      "family": "Quad Op-Amp",
+      "function": "Quad general-purpose single-supply op-amp",
+      "source": "curated database",
+      "supply": "3.0 V to 32 V single",
+      "ratings": "Same core specs as LM358 in quad package (~1 MHz GBW, output max ~VCC-1.5 V)",
+      "pinouts": {
+        "DIP-14": "1:OUT1, 2:IN1-, 3:IN1+, 4:VCC, 5:IN2+, 6:IN2-, 7:OUT2, 8:OUT3, 9:IN3-, 10:IN3+, 11:GND, 12:IN4+, 13:IN4-, 14:OUT4"
+      },
+      "notes": "Input common-mode includes GND, upper limit VCC-1.5 V."
+    },
+    {
+      "part": "TL072",
+      "aliases": ["TL072CP"],
+      "family": "Dual JFET Op-Amp",
+      "function": "Low-noise JFET-input dual op-amp",
+      "source": "curated database",
+      "supply": "7 V to 36 V (+/-3.5 V to +/-18 V)",
+      "ratings": "3 MHz GBW, ~13 V/us slew rate; high input impedance",
+      "pinouts": {
+        "DIP-8": "1:OUT1, 2:IN1-, 3:IN1+, 4:V-, 5:IN2+, 6:IN2-, 7:OUT2, 8:V+"
+      },
+      "notes": "NOT single-supply rail-to-rail! Inputs cannot go within ~3-4 V of V- (phase inversion risk on older TL072)."
+    },
+    {
+      "part": "NE5532",
+      "aliases": ["NE5532P"],
+      "family": "Dual Audio Op-Amp",
+      "function": "Low-noise high-drive dual audio op-amp",
+      "source": "curated database",
+      "supply": "6 V to 40 V (+/-3 V to +/-20 V)",
+      "ratings": "10 MHz GBW, 9 V/us slew, drives 600 ohm loads",
+      "pinouts": {
+        "DIP-8": "1:OUT1, 2:IN1-, 3:IN1+, 4:V-, 5:IN2+, 6:IN2-, 7:OUT2, 8:V+"
+      },
+      "notes": "Inputs have anti-parallel protection diodes between IN+ and IN-; avoid using as open-loop comparator."
+    },
+    {
+      "part": "LM393",
+      "aliases": ["LM393P", "LM393N"],
+      "family": "Dual Comparator",
+      "function": "Dual open-collector voltage comparator",
+      "source": "curated database",
+      "supply": "2.0 V to 36 V single",
+      "ratings": "Open-collector output (requires pull-up resistor to logic rail); ~16 mA sink",
+      "pinouts": {
+        "DIP-8": "1:OUT1, 2:IN1-, 3:IN1+, 4:GND, 5:IN2+, 6:IN2-, 7:OUT2, 8:VCC"
+      },
+      "notes": "Always fit an external pull-up resistor (e.g. 4.7k-10k) on outputs."
+    },
+    {
+      "part": "LM7805",
+      "aliases": ["7805", "L7805CV"],
+      "family": "Linear Voltage Regulator",
+      "function": "Fixed +5 V 1 A positive linear voltage regulator",
+      "source": "curated database",
+      "supply": "Input 7.5 V to 35 V (dropout ~2 V)",
+      "ratings": "1 A max (requires heatsink if (Vin-5V)*Iout > ~1 W); thermal/short-circuit limited",
+      "pinouts": {
+        "TO-220": "1:IN, 2:GND, 3:OUT (Tab=GND)"
+      },
+      "notes": "Add 0.33 uF on IN and 0.1 uF on OUT close to pins. Check heat dissipation: P = (Vin - 5) * I."
+    },
+    {
+      "part": "LM7812",
+      "aliases": ["7812", "L7812CV"],
+      "family": "Linear Voltage Regulator",
+      "function": "Fixed +12 V 1 A positive linear voltage regulator",
+      "source": "curated database",
+      "supply": "Input 14.5 V to 35 V (dropout ~2 V)",
+      "ratings": "1 A max; heatsink required when dissipating > ~1 W",
+      "pinouts": {
+        "TO-220": "1:IN, 2:GND, 3:OUT (Tab=GND)"
+      },
+      "notes": "Fit 0.33 uF input and 0.1 uF output bypass capacitors."
+    },
+    {
+      "part": "LM7905",
+      "aliases": ["7905", "L7905CV"],
+      "family": "Linear Voltage Regulator",
+      "function": "Fixed -5 V 1 A negative linear voltage regulator",
+      "source": "curated database",
+      "supply": "Input -7.5 V to -35 V",
+      "ratings": "1 A max; pinout differs from 78xx!",
+      "pinouts": {
+        "TO-220": "1:GND, 2:IN, 3:OUT (Tab=IN)"
+      },
+      "notes": "Warning: TO-220 pinout and tab are NOT the same as 7805 (pin 1 is GND, tab is negative IN)."
+    },
+    {
+      "part": "LM7912",
+      "aliases": ["7912", "L7912CV"],
+      "family": "Linear Voltage Regulator",
+      "function": "Fixed -12 V 1 A negative linear voltage regulator",
+      "source": "curated database",
+      "supply": "Input -14.5 V to -35 V",
+      "ratings": "1 A max; tab is negative IN",
+      "pinouts": {
+        "TO-220": "1:GND, 2:IN, 3:OUT (Tab=IN)"
+      },
+      "notes": "Use 2.2 uF tantalum or 1 uF electrolytic on IN and 1 uF on OUT."
+    },
+    {
+      "part": "LM317",
+      "aliases": ["LM317T"],
+      "family": "Adjustable Linear Regulator",
+      "function": "Adjustable positive 1.25 V to 37 V 1.5 A linear regulator",
+      "source": "curated database",
+      "supply": "Vin - Vout >= 3 V (up to 40 V differential)",
+      "ratings": "Vout = 1.25 * (1 + R2/R1) + Iadj*R2; typical R1=240 ohm",
+      "pinouts": {
+        "TO-220": "1:ADJ, 2:OUT, 3:IN (Tab=OUT)"
+      },
+      "notes": "Tab is connected to VOUT! Insulate from grounded heatsink."
+    },
+    {
+      "part": "LM337",
+      "aliases": ["LM337T"],
+      "family": "Adjustable Linear Regulator",
+      "function": "Adjustable negative -1.25 V to -37 V 1.5 A linear regulator",
+      "source": "curated database",
+      "supply": "|Vin - Vout| >= 3 V (up to 40 V differential)",
+      "ratings": "Vout = -1.25 * (1 + R2/R1); typical R1=120 ohm",
+      "pinouts": {
+        "TO-220": "1:ADJ, 2:IN, 3:OUT (Tab=IN)"
+      },
+      "notes": "Note pin 2/3 swap vs LM317! Tab is IN."
+    },
+    {
+      "part": "AMS1117-3.3",
+      "aliases": ["AMS1117", "LD1117-3.3"],
+      "family": "LDO Voltage Regulator",
+      "function": "3.3 V 1 A low-dropout linear regulator",
+      "source": "curated database",
+      "supply": "Input 4.5 V to 15 V (dropout ~1.1-1.3 V at 1 A)",
+      "ratings": "Requires >= 10-22 uF output capacitor (tantalum/electrolytic) for stability on many clones",
+      "pinouts": {
+        "SOT-223": "1:GND/ADJ, 2:VOUT, 3:VIN (Tab=VOUT)"
+      },
+      "notes": "Check exact suffix (-3.3 vs -5.0 vs ADJ). Power dissipation = (Vin - 3.3) * Iout."
+    },
+    {
+      "part": "BC547",
+      "aliases": ["BC547B", "BC547C"],
+      "family": "Small-Signal NPN BJT",
+      "function": "General-purpose NPN bipolar transistor",
+      "source": "curated database",
+      "supply": "Vceo 45 V, Ic 100 mA, Ptot 500 mW",
+      "ratings": "hFE ~110-800 depending on A/B/C grade",
+      "pinouts": {
+        "TO-92": "Flat face toward you, leads down: 1:Collector, 2:Base, 3:Emitter (CBE)"
+      },
+      "notes": "Reversed vs 2N2222A/2N3904 (which are EBC)!",
+      "substitutes": [
+        {"part": "2N3904", "checks": "pinout is REVERSED (EBC vs CBE), Vceo 40V vs 45V, Ic 200mA, package TO-92"}
+      ]
+    },
+    {
+      "part": "BC557",
+      "aliases": ["BC557B", "BC557C"],
+      "family": "Small-Signal PNP BJT",
+      "function": "General-purpose PNP bipolar transistor (complement to BC547)",
+      "source": "curated database",
+      "supply": "Vceo -45 V, Ic -100 mA, Ptot 500 mW",
+      "ratings": "Complement to BC547",
+      "pinouts": {
+        "TO-92": "Flat face toward you, leads down: 1:Collector, 2:Base, 3:Emitter (CBE)"
+      },
+      "notes": "Pinout is CBE; verify before swapping with 2N3906 (EBC)."
+    },
+    {
+      "part": "BC337",
+      "aliases": ["BC337-25", "BC337-40"],
+      "family": "Medium-Current NPN BJT",
+      "function": "800 mA general-purpose NPN driver transistor",
+      "source": "curated database",
+      "supply": "Vceo 45 V, Ic 800 mA, Ptot 625 mW",
+      "ratings": "Good for driving small 5 V/12 V relays",
+      "pinouts": {
+        "TO-92": "Flat face toward you, leads down: 1:Collector, 2:Base, 3:Emitter (CBE)"
+      },
+      "notes": "Check relay coil current and fit flyback diode (1N4148/1N4007)."
+    },
+    {
+      "part": "BD139",
+      "aliases": ["BD139-16"],
+      "family": "Medium-Power NPN BJT",
+      "function": "Medium-power NPN transistor",
+      "source": "curated database",
+      "supply": "Vceo 80 V, Ic 1.5 A, Ptot 12.5 W (heatsink)",
+      "ratings": "Audio/driver stage NPN",
+      "pinouts": {
+        "TO-126": "Label facing you, leads down: 1:Emitter, 2:Collector, 3:Base (ECB, metal back=Collector)"
+      },
+      "notes": "ECB pinout! Verify orientation carefully."
+    },
+    {
+      "part": "BD140",
+      "aliases": ["BD140-16"],
+      "family": "Medium-Power PNP BJT",
+      "function": "Medium-power PNP transistor (complement to BD139)",
+      "source": "curated database",
+      "supply": "Vceo -80 V, Ic -1.5 A, Ptot 12.5 W (heatsink)",
+      "ratings": "Complement to BD139",
+      "pinouts": {
+        "TO-126": "Label facing you, leads down: 1:Emitter, 2:Collector, 3:Base (ECB, metal back=Collector)"
+      },
+      "notes": "Metal back is Collector; insulate if mounted to grounded chassis."
+    },
+    {
+      "part": "2N2222A",
+      "aliases": ["PN2222A", "2N2222"],
+      "family": "Switching NPN BJT",
+      "function": "General-purpose switching NPN transistor",
+      "source": "curated database",
+      "supply": "Vceo 40 V, Ic 600 mA (PN2222A) / 800 mA (metal TO-18)",
+      "ratings": "Fast switching, fT ~250-300 MHz",
+      "pinouts": {
+        "TO-92 (PN2222A)": "Flat face toward you, leads down: 1:Emitter, 2:Base, 3:Collector (EBC)",
+        "TO-18 (metal)": "Tab near pin 1: 1:Emitter, 2:Base, 3:Collector (case=Collector)"
+      },
+      "notes": "Warning: Some P2N2222A parts use CBE! Always confirm datasheet/part prefix."
+    },
+    {
+      "part": "2N3904",
+      "aliases": ["MMBT3904"],
+      "family": "Small-Signal NPN BJT",
+      "function": "General-purpose small-signal NPN transistor",
+      "source": "curated database",
+      "supply": "Vceo 40 V, Ic 200 mA, Ptot 625 mW",
+      "ratings": "fT ~300 MHz",
+      "pinouts": {
+        "TO-92": "Flat face toward you, leads down: 1:Emitter, 2:Base, 3:Collector (EBC)",
+        "SOT-23 (MMBT3904)": "1:Base, 2:Emitter, 3:Collector"
+      },
+      "notes": "Package-specific pinout: TO-92 is EBC, SOT-23 is BEC."
+    },
+    {
+      "part": "2N3906",
+      "aliases": ["MMBT3906"],
+      "family": "Small-Signal PNP BJT",
+      "function": "General-purpose small-signal PNP transistor",
+      "source": "curated database",
+      "supply": "Vceo -40 V, Ic -200 mA, Ptot 625 mW",
+      "ratings": "Complement to 2N3904",
+      "pinouts": {
+        "TO-92": "Flat face toward you, leads down: 1:Emitter, 2:Base, 3:Collector (EBC)",
+        "SOT-23 (MMBT3906)": "1:Base, 2:Emitter, 3:Collector"
+      },
+      "notes": "Package-specific pinout."
+    },
+    {
+      "part": "TIP120",
+      "aliases": ["TIP121", "TIP122"],
+      "family": "NPN Darlington Power BJT",
+      "function": "5 A NPN Darlington power transistor",
+      "source": "curated database",
+      "supply": "Vceo 60 V (TIP120), 5 A continuous, hFE min 1000",
+      "ratings": "High Vce(sat) (~2 V at 3 A), generates heat under load",
+      "pinouts": {
+        "TO-220": "1:Base, 2:Collector, 3:Emitter (Tab=Collector)"
+      },
+      "notes": "For 3.3 V/5 V PWM loads, a logic-level MOSFET usually runs much cooler."
+    },
+    {
+      "part": "TIP31C",
+      "aliases": ["TIP31"],
+      "family": "NPN Power BJT",
+      "function": "100 V 3 A NPN power transistor",
+      "source": "curated database",
+      "supply": "Vceo 100 V (C suffix), Ic 3 A, Ptot 40 W (heatsink)",
+      "ratings": "Standard power BJT (not Darlington)",
+      "pinouts": {
+        "TO-220": "1:Base, 2:Collector, 3:Emitter (Tab=Collector)"
+      },
+      "notes": "Low hFE at high current (10-50); size base resistor accordingly."
+    },
+    {
+      "part": "IRF540N",
+      "aliases": ["IRF540"],
+      "family": "N-Channel Power MOSFET",
+      "function": "100 V 33 A N-channel MOSFET (standard gate drive)",
+      "source": "curated database",
+      "supply": "Vds 100 V, Rds(on) ~44 mohm at Vgs=10 V",
+      "ratings": "Standard Vgs=10 V drive (Vgs(th) 2-4 V); NOT logic-level for 3.3 V",
+      "pinouts": {
+        "TO-220": "1:Gate, 2:Drain, 3:Source (Tab=Drain)"
+      },
+      "notes": "Needs >= 10 V gate drive for full low Rds(on). Use IRLZ44N or IRL540N for 5 V logic."
+    },
+    {
+      "part": "IRFZ44N",
+      "aliases": ["IRFZ44"],
+      "family": "N-Channel Power MOSFET",
+      "function": "55 V 49 A N-channel power MOSFET",
+      "source": "curated database",
+      "supply": "Vds 55 V, Rds(on) ~17.5 mohm at Vgs=10 V",
+      "ratings": "Standard 10 V gate drive",
+      "pinouts": {
+        "TO-220": "1:Gate, 2:Drain, 3:Source (Tab=Drain)"
+      },
+      "notes": "Not fully enhanced at 3.3 V Vgs; use a gate driver or logic-level MOSFET."
+    },
+    {
+      "part": "2N7000",
+      "aliases": ["2N7002"],
+      "family": "Small-Signal N-Channel MOSFET",
+      "function": "60 V 200 mA N-channel enhancement MOSFET",
+      "source": "curated database",
+      "supply": "Vds 60 V, Id 200 mA, Rds(on) ~1.8-5 ohm",
+      "ratings": "ESD-sensitive gate",
+      "pinouts": {
+        "TO-92 (2N7000)": "Flat face toward you, leads down: 1:Source, 2:Gate, 3:Drain (SGD)",
+        "SOT-23 (2N7002)": "1:Gate, 2:Source, 3:Drain"
+      },
+      "notes": "Common for I2C 3.3 V <-> 5 V level shifters."
+    },
+    {
+      "part": "AO3400",
+      "aliases": ["AO3400A"],
+      "family": "Logic-Level N-Channel MOSFET",
+      "function": "30 V 5.7 A logic-level N-channel SMD MOSFET",
+      "source": "curated database",
+      "supply": "Vds 30 V, Rds(on) ~26-32 mohm at Vgs=4.5 V",
+      "ratings": "Works cleanly from 3.3 V / 5 V GPIO with gate resistor",
+      "pinouts": {
+        "SOT-23": "1:Gate, 2:Source, 3:Drain"
+      },
+      "notes": "Respect SOT-23 thermal limit (~1.4 W max on good copper)."
+    },
+    {
+      "part": "1N4148",
+      "aliases": ["1N914", "LL4148"],
+      "family": "Small-Signal Switching Diode",
+      "function": "100 V 200 mA fast signal diode",
+      "source": "curated database",
+      "supply": "Vrrm 100 V, If 200 mA (300 mA max), trr ~4 ns",
+      "ratings": "Vf ~0.7 V at 10 mA",
+      "pinouts": {
+        "DO-35": "Glass body with dark band at Cathode (-)"
+      },
+      "notes": "Not for power rectification; great for logic steering and small relay flyback."
+    },
+    {
+      "part": "1N4001",
+      "aliases": ["1N4002", "1N4004", "1N4007"],
+      "family": "Standard Rectifier Diode",
+      "function": "1 A general-purpose silicon rectifier (50 V to 1000 V)",
+      "source": "curated database",
+      "supply": "1N4001: 50 V, 1N4004: 400 V, 1N4007: 1000 V; If 1 A",
+      "ratings": "Slow recovery (~30 us); Vf ~1.0 V at 1 A",
+      "pinouts": {
+        "DO-41": "Silver/white band marks Cathode (-)"
+      },
+      "notes": "Too slow for high-frequency SMPS; fine for 50/60 Hz mains bridges and reverse-polarity protection."
+    },
+    {
+      "part": "1N5408",
+      "aliases": ["1N5400", "1N5401", "1N5404"],
+      "family": "Power Rectifier Diode",
+      "function": "3 A silicon rectifier diode (1N5408 = 1000 V)",
+      "source": "curated database",
+      "supply": "Vrrm 1000 V (1N5408), If 3 A",
+      "ratings": "Vf ~1.0-1.2 V at 3 A",
+      "pinouts": {
+        "DO-201AD": "Silver/white band marks Cathode (-)"
+      },
+      "notes": "Check lead spacing and body diameter on PCB."
+    },
+    {
+      "part": "1N5819",
+      "aliases": ["SS14", "1N5817", "1N5818"],
+      "family": "Schottky Barrier Diode",
+      "function": "40 V 1 A low-forward-drop Schottky diode",
+      "source": "curated database",
+      "supply": "Vrrm 40 V (1N5819/SS14), If 1 A",
+      "ratings": "Vf ~0.45-0.55 V at 1 A; higher reverse leakage at high temp",
+      "pinouts": {
+        "DO-41 (1N5819)": "Band marks Cathode (-)",
+        "SMA/DO-214AC (SS14)": "Band marks Cathode (-)"
+      },
+      "notes": "Watch reverse voltage limit (40 V) and reverse leakage when hot."
+    },
+    {
+      "part": "BAT54",
+      "aliases": ["BAT54S", "BAT54C", "BAT54A"],
+      "family": "Small-Signal Schottky Diode",
+      "function": "30 V 200 mA SMD Schottky diode / dual array",
+      "source": "curated database",
+      "supply": "Vrrm 30 V, If 200 mA, Vf ~0.35-0.5 V",
+      "ratings": "Suffix changes internal wiring: blank=single, S=series, C=common cathode, A=common anode",
+      "pinouts": {
+        "SOT-23 (BAT54 single)": "1:Anode, 2:NC, 3:Cathode",
+        "SOT-23 (BAT54S series)": "1:Anode1, 2:Cathode2, 3:Common(K1/A2)"
+      },
+      "notes": "Verify suffix (blank/S/C/A) before replacing!"
+    },
+    {
+      "part": "BZX55C5V1",
+      "aliases": ["1N4733A", "Zener 5.1V"],
+      "family": "Zener Diode",
+      "function": "5.1 V Zener voltage reference / clamp diode",
+      "source": "curated database",
+      "supply": "Vz 5.1 V (+/-5% C-tolerance), Ptot 500 mW (BZX55) / 1 W (1N4733A)",
+      "ratings": "Operates in reverse breakdown with series current-limiting resistor",
+      "pinouts": {
+        "DO-35": "Band marks Cathode (connected toward positive rail in reverse clamp)"
+      },
+      "notes": "Always size a series resistor so Iz stays safely within power rating."
+    },
+    {
+      "part": "KBP206",
+      "aliases": ["MB6S", "DB107"],
+      "family": "Bridge Rectifier",
+      "function": "Single-phase full-wave bridge rectifier (600 V 2 A)",
+      "source": "curated database",
+      "supply": "Vrrm 600 V, Io 2 A",
+      "ratings": "4-pin inline package; ~2 V total forward drop (two diodes in series)",
+      "pinouts": {
+        "KBP-4": "Check case markings: +, ~, ~, - (outer pins + and -, inner pins AC ~)"
+      },
+      "notes": "Always verify +, ~, ~, - molded markings on the body."
+    },
+    {
+      "part": "PC817",
+      "aliases": ["EL817", "LTV-817"],
+      "family": "Optocoupler",
+      "function": "Phototransistor optocoupler (5 kV isolation)",
+      "source": "curated database",
+      "supply": "IR LED Vf ~1.2 V (If max 50 mA); transistor Vceo 35-80 V, Ic max 50 mA",
+      "ratings": "CTR 50%-600% depending on rank (A/B/C/D)",
+      "pinouts": {
+        "DIP-4": "1:Anode, 2:Cathode, 3:Emitter, 4:Collector"
+      },
+      "notes": "Keep primary and secondary PCB creepage/clearance intact."
+    },
+    {
+      "part": "4N35",
+      "aliases": ["4N25"],
+      "family": "Optocoupler",
+      "function": "6-pin phototransistor optocoupler with base access",
+      "source": "curated database",
+      "supply": "LED Vf ~1.2 V; transistor Vceo 30 V, Ic 50 mA",
+      "ratings": "Isolation ~5 kVrms",
+      "pinouts": {
+        "DIP-6": "1:Anode, 2:Cathode, 3:NC, 4:Emitter, 5:Collector, 6:Base"
+      },
+      "notes": "Pin 6 base can be tied via high-value resistor to emitter to speed turn-off."
+    },
+    {
+      "part": "ULN2003A",
+      "aliases": ["ULN2003"],
+      "family": "Darlington Driver Array",
+      "function": "7-channel 50 V 500 mA NPN Darlington sink driver with flyback diodes",
+      "source": "curated database",
+      "supply": "Vce max 50 V, 500 mA per channel (respect total package thermal limit)",
+      "ratings": "Built-in 2.7k base resistors for 5 V TTL/CMOS and internal clamp diodes",
+      "pinouts": {
+        "DIP-16": "1-7:IN1..IN7, 8:GND, 9:COM(clamp diodes), 10-16:OUT7..OUT1"
+      },
+      "notes": "Connect COM (pin 9) to positive load supply when driving inductive relays/steppers."
+    },
+    {
+      "part": "CH340G",
+      "aliases": ["CH340C", "CH340"],
+      "family": "USB-to-UART Bridge",
+      "function": "USB to serial UART converter IC",
+      "source": "curated database",
+      "supply": "3.3 V or 5 V",
+      "ratings": "Up to 2 Mbps; CH340G needs external 12 MHz crystal, CH340C has internal clock",
+      "pinouts": {
+        "SOP-16 (CH340G)": "1:GND, 2:TXD, 3:RXD, 4:V3, 5:UD+, 6:UD-, 7:XI, 8:XO, 9:CTS#, 10:DSR#, 11:RI#, 12:DCD#, 13:DTR#, 14:RTS#, 15:R232, 16:VCC"
+      },
+      "notes": "Linux driver: ch341 (USB VID 1a86)."
+    },
+    {
+      "part": "CP2102",
+      "aliases": ["CP2102N"],
+      "family": "USB-to-UART Bridge",
+      "function": "Single-chip USB to UART bridge",
+      "source": "curated database",
+      "supply": "3.0 V to 3.6 V internal regulator (5 V USB VBUS tolerant)",
+      "ratings": "No external crystal required; 3.3 V UART logic",
+      "pinouts": {
+        "QFN-28 (CP2102)": "Check QFN-28 exposed pad=GND; 6:VDD, 7:REGIN, 8:VBUS, 25:RXD, 26:TXD"
+      },
+      "notes": "Linux driver: cp210x (USB VID 10c4)."
+    }
+  ],
+  "smd_markings": [
+    {"code": "1AM", "part": "MMBT3904", "package": "SOT-23", "notes": "NPN 40V 200mA BJT (verify B-E-C pinout)"},
+    {"code": "1AM", "part": "1N4148W variant (rare)", "package": "SOD-123", "notes": "Check 2-pin diode vs 3-pin transistor package"},
+    {"code": "2A", "part": "MMBT3906", "package": "SOT-23", "notes": "PNP 40V 200mA BJT"},
+    {"code": "2A", "part": "FMMT3906 / 2N3906 SMD", "package": "SOT-23", "notes": "Confirm manufacturer datasheet"},
+    {"code": "A7", "part": "BAV99", "package": "SOT-23", "notes": "Dual series switching diode (70V 200mA)"},
+    {"code": "A7", "part": "MMBD4148 / BAV70 variant", "package": "SOT-23", "notes": "Test diode orientation with multimeter diode mode"},
+    {"code": "J3Y", "part": "S8050 (SS8050)", "package": "SOT-23", "notes": "NPN 25-40V 500mA-1.5A transistor (pinout/Ic vary by vendor)"},
+    {"code": "2TY", "part": "S8550 (SS8550)", "package": "SOT-23", "notes": "PNP complement to S8050"},
+    {"code": "702", "part": "2N7002", "package": "SOT-23", "notes": "N-channel 60V MOSFET (1:G, 2:S, 3:D)"},
+    {"code": "702", "part": "NDC7002N (dual)", "package": "SOT-23-6", "notes": "Check 3-pin vs 6-pin package"},
+    {"code": "A1", "part": "BAV70", "package": "SOT-23", "notes": "Dual common-cathode switching diode"},
+    {"code": "A1", "part": "BAW56 / BC846 variant", "package": "SOT-23", "notes": "Verify diode vs transistor with multimeter"},
+    {"code": "A2", "part": "BC847B / BAW56", "package": "SOT-23", "notes": "Multiple devices share A2; measure junctions"},
+    {"code": "1G", "part": "BC847C", "package": "SOT-23", "notes": "NPN 45V 100mA BJT"},
+    {"code": "1P", "part": "MMBT2222A", "package": "SOT-23", "notes": "NPN 40V 600mA switching BJT"},
+    {"code": "662K", "part": "XC6206P332MR", "package": "SOT-23", "notes": "3.3 V 200 mA low-Iq LDO (1:GND, 2:VOUT, 3:VIN)"},
+    {"code": "S4", "part": "1N5819WS / B5819W", "package": "SOD-323", "notes": "40 V 1 A Schottky diode (band=cathode)"},
+    {"code": "S4", "part": "BAT54S (some vendors)", "package": "SOT-23", "notes": "Check 2-pin vs 3-pin package"},
+    {"code": "W1P", "part": "PMBT2222A", "package": "SOT-23", "notes": "NPN 40V 600mA switching BJT (NXP)"}
+  ]
+}

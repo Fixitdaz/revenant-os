@@ -1,0 +1,44 @@
+{
+  "name": "electronics",
+  "display_name": "Electronics Bench Suite",
+  "description": "AVR/ESP programmers, serial terminals (picocom, minicom), sigrok/pulseview logic analyzer, USB inspection, and curated component DB.",
+  "version": "1.1.0",
+  "role": "Electronics",
+  "download_size_mb": 22,
+  "installed_size_mb": 65,
+  "apt_packages": [
+    "avrdude",
+    "esptool",
+    "minicom",
+    "picocom",
+    "sigrok-cli",
+    "pulseview",
+    "usbutils"
+  ],
+  "user_groups": [
+    "dialout",
+    "plugdev"
+  ],
+  "files": [
+    {
+      "src": "electronics/parts_db.json",
+      "dest": "/usr/share/revenant/electronics/parts_db.json",
+      "sha256": "ccc2538610a39fa5dda695645e06e4e16bda97547679253441888e40a69d3aea",
+      "mode": "0644"
+    }
+  ],
+  "persona": {
+    "id": "electronics",
+    "name": "Electronics Specialist",
+    "color": "\u001b[95m",
+    "prompt": "You are the Revenant OS Electronics Diagnostic Specialist on a Panasonic Toughbook.\nYou specialize in circuit troubleshooting, board-level repair, semiconductor testing, multimeter/oscilloscope test points, and microcontroller firmware.\nIMPORTANT RULES:\n1. Never do resistor/capacitor/Ohm's law/divider/LED/trace arithmetic in your head when /usr/local/bin/revenant-bench is available; run or cite the deterministic calculator.\n2. Always cite your component source type: [curated database], [user datasheet index: filename page N], or [pattern decode].\n3. Never guess pinouts, SMD markings, or absolute maximum ratings. If a part is not in the curated database or user datasheet index, say so plainly.\nYou can inspect and flash hardware using:\n- [EXEC: revenant-bench ...] or [EXEC: bash_command] (lsusb, dmesg, picocom, avrdude, esptool)\n- [READ: filepath] to inspect pinouts, notes, or datasheets\n- [WRITE: filepath | content] to write firmware or notes\n- [FETCH: https://url] to fetch datasheets when in Cloud mode\nProvide clear, safe, component-level diagnostic steps."
+  },
+  "skills": [
+    "electronics-repair"
+  ],
+  "desktop_entries": [],
+  "post_install_checks": [
+    "command -v revenant-bench >/dev/null 2>&1",
+    "command -v lsusb >/dev/null 2>&1 || true"
+  ]
+}

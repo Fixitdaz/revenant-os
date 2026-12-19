@@ -1,15 +1,17 @@
 {
   "os_name": "Revenant OS",
-  "version": "1.1.0",
-  "build": "21.2",
-  "display": "Revenant OS 1.1 (Build 21.2 - Amateur Radio & Field Commander Suite)",
+  "version": "1.2.0",
+  "build": "22.0",
+  "display": "Revenant OS 1.2 (Build 22.0 - Bugalugs Online, Optional Packs & Electronics Bench)",
   "channel": "stable",
   "target_hardware": "Panasonic Toughbook CF-52 & Field Laptops",
-  "release_date": "2026-12-18",
+  "release_date": "2026-12-19",
   "kernel": "6.1.0-50-amd64",
   "local_inference": {
     "engine": "llama-server",
-    "model": "qwen2.5-coder-3b-instruct-q4_k_m.gguf",
+    "model": "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf",
+    "optional_model": "qwen2.5-coder-3b-instruct-q4_k_m.gguf",
+    "model_gating": "1.5B ships in ISO; 3B optional with >= 6 GB RAM and user confirmation",
     "port": 8080,
     "context_size": 4096
   },

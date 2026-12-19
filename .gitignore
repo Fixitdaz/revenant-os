@@ -18,3 +18,9 @@ emerald_patched.script
 # Python caches
 __pycache__/
 *.pyc
+
+# Signing & secret keys (never commit to GitHub)
+*.key
+*secret*
+minisign.key
+revenant-release.key

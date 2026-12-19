@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Revenant Security & Privacy
+GenericName=Security & Privacy Dashboard
+Comment=Firewall, SSH, disk encryption, password managers, and what leaves this machine
+Exec=/usr/local/bin/revenant-security
+Icon=security-high
+Terminal=false
+StartupNotify=true
+Categories=System;Settings;Security;

@@ -1,0 +1,1603 @@
+#!/usr/bin/env python3
+"""
+Revenant OS - Electronics Bench Suite (revenant-bench)
+Author: fixitdaztv
+Date: 2026-12-19
+
+Instant, offline, deterministic electronics calculators, serial/USB bench
+inspection, curated component & SMD marking lookup, searchable formulas
+reference, local PDF datasheet indexer (SQLite FTS5), and Markdown bench notes.
+Never uses an LLM for arithmetic: the calculator calculates, the model explains.
+"""
+
+import argparse
+import datetime
+import glob
+import json
+import math
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+
+# ==============================================================================
+# Paths & Environment Overrides
+# ==============================================================================
+
+def get_parts_db_path():
+    override = os.environ.get("REVENANT_PARTS_DB")
+    if override:
+        return override
+    sys_path = "/usr/share/revenant/electronics/parts_db.json"
+    if os.path.isfile(sys_path):
+        return sys_path
+    repo_path = os.path.abspath(
+        os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "packs", "electronics", "parts_db.json")
+    )
+    return repo_path
+
+
+def get_datasheets_db_path():
+    return os.environ.get("REVENANT_DATASHEETS_DB") or os.path.expanduser("~/.revenant/datasheets.db")
+
+
+def get_notes_dir():
+    return os.environ.get("REVENANT_NOTES_DIR") or os.path.expanduser("~/.revenant/bench_notes")
+
+
+# ==============================================================================
+# Unit Parsing & Formatting (p, n, u, m, k, M, G and RKM 4k7 / 0R47 / 10uF)
+# ==============================================================================
+
+SI_PREFIXES = {
+    "p": 1e-12,
+    "n": 1e-9,
+    "u": 1e-6,
+    "µ": 1e-6,
+    "μ": 1e-6,
+    "m": 1e-3,
+    "r": 1.0,
+    "R": 1.0,
+    "k": 1e3,
+    "K": 1e3,
+    "M": 1e6,
+    "G": 1e9,
+}
+
+UNIT_TAILS = (
+    "ohms", "ohm", "Ω", "f", "h", "v", "a", "w", "hz", "mah", "ah", "wh", "s"
+)
+
+
+def parse_value(raw):
+    """Parse engineering strings like '4k7', '0R47', '10uF', '3.3V', '100mA'."""
+    if raw is None:
+        raise ValueError("Missing value.")
+    s = str(raw).strip()
+    if not s:
+        raise ValueError("Empty value.")
+
+    # Strip trailing unit words (case-insensitive, keeping SI prefix intact)
+    s_clean = s.replace(" ", "")
+    for tail in sorted(UNIT_TAILS, key=len, reverse=True):
+        if s_clean.lower().endswith(tail.lower()):
+            # Do not strip 'm' from '10m' or 'f' if it's the only char
+            candidate = s_clean[: len(s_clean) - len(tail)]
+            if candidate and (candidate[-1].isdigit() or candidate[-1] in SI_PREFIXES):
+                s_clean = candidate
+                break
+
+    # RKM notation: e.g. 4k7, 0R47, 2M2, 4n7, 10R5
+    m_rkm = re.fullmatch(r"([+-]?\d+)([pnuµμmkKMRrG])(\d+)", s_clean)
+    if m_rkm:
+        whole, pfx, frac = m_rkm.groups()
+        val = float(f"{whole}.{frac}")
+        return val * SI_PREFIXES[pfx]
+
+    # Standard number + optional prefix: e.g. 4.7k, 100n, 10u, 220, 1.5M
+    m_std = re.fullmatch(r"([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)([pnuµμmkKMRrG])?", s_clean)
+    if m_std:
+        num_str, pfx = m_std.groups()
+        val = float(num_str)
+        mult = SI_PREFIXES[pfx] if pfx else 1.0
+        return val * mult
+
+    raise ValueError(f"Invalid engineering value: '{raw}'")
+
+
+def fmt_eng(val, unit=""):
+    """Format a number cleanly with SI prefix."""
+    if val == 0:
+        return f"0 {unit}".strip()
+    abs_v = abs(val)
+    scales = [
+        (1e9, "G"),
+        (1e6, "M"),
+        (1e3, "k"),
+        (1.0, ""),
+        (1e-3, "m"),
+        (1e-6, "u"),
+        (1e-9, "n"),
+        (1e-12, "p"),
+    ]
+    for factor, pfx in scales:
+        if abs_v >= factor * 0.9999:
+            scaled = val / factor
+            if abs(scaled - round(scaled)) < 1e-6:
+                num_txt = f"{round(scaled)}"
+            else:
+                num_txt = f"{scaled:.4g}"
+            return f"{num_txt} {pfx}{unit}".strip()
+    return f"{val:.4e} {unit}".strip()
+
+
+# ==============================================================================
+# E-Series Standard Values (E12, E24, E96)
+# ==============================================================================
+
+E12_BASE = [1.0, 1.2, 1.5, 1.8, 2.2, 2.7, 3.3, 3.9, 4.7, 5.6, 6.8, 8.2]
+E24_BASE = [
+    1.0, 1.1, 1.2, 1.3, 1.5, 1.6, 1.8, 2.0, 2.2, 2.4, 2.7, 3.0,
+    3.3, 3.6, 3.9, 4.3, 4.7, 5.1, 5.6, 6.2, 6.8, 7.5, 8.2, 9.1,
+]
+E96_BASE = [
+    1.00, 1.02, 1.05, 1.07, 1.10, 1.13, 1.15, 1.18, 1.21, 1.24, 1.27, 1.30,
+    1.33, 1.37, 1.40, 1.43, 1.47, 1.50, 1.54, 1.58, 1.62, 1.65, 1.69, 1.74,
+    1.78, 1.82, 1.87, 1.91, 1.96, 2.00, 2.05, 2.10, 2.15, 2.21, 2.26, 2.32,
+    2.37, 2.43, 2.49, 2.55, 2.61, 2.67, 2.74, 2.80, 2.87, 2.94, 3.01, 3.09,
+    3.16, 3.24, 3.32, 3.40, 3.48, 3.57, 3.65, 3.74, 3.83, 3.92, 4.02, 4.12,
+    4.22, 4.32, 4.42, 4.53, 4.64, 4.75, 4.87, 4.99, 5.11, 5.23, 5.36, 5.49,
+    5.62, 5.76, 5.90, 6.04, 6.19, 6.34, 6.49, 6.65, 6.81, 6.98, 7.15, 7.32,
+    7.50, 7.68, 7.87, 8.06, 8.25, 8.45, 8.66, 8.87, 9.09, 9.31, 9.53, 9.76,
+]
+
+
+def nearest_e_series(value, base_list):
+    """Return nearest standard value from an E-series across decades."""
+    if value <= 0:
+        return value
+    decade = math.floor(math.log10(value))
+    best = None
+    best_err = float("inf")
+    for d in (decade - 1, decade, decade + 1):
+        scale = 10.0 ** d
+        for b in base_list:
+            cand = b * scale
+            err = abs(cand - value)
+            if err < best_err:
+                best_err = err
+                best = cand
+    return best
+
+
+# ==============================================================================
+# 1. Resistor Colour Code Calculator (4, 5, and 6 Band, Both Directions)
+# ==============================================================================
+
+COLOR_DIGITS = {
+    "black": 0, "brown": 1, "red": 2, "orange": 3, "yellow": 4,
+    "green": 5, "blue": 6, "violet": 7, "purple": 7, "grey": 8, "gray": 8, "white": 9,
+}
+DIGIT_TO_COLOR = {
+    0: "black", 1: "brown", 2: "red", 3: "orange", 4: "yellow",
+    5: "green", 6: "blue", 7: "violet", 8: "grey", 9: "white",
+}
+COLOR_MULT = {
+    "black": 1, "brown": 10, "red": 100, "orange": 1e3, "yellow": 1e4,
+    "green": 1e5, "blue": 1e6, "violet": 1e7, "purple": 1e7, "grey": 1e8, "gray": 1e8,
+    "white": 1e9, "gold": 0.1, "silver": 0.01,
+}
+COLOR_TOL = {
+    "brown": "+/-1%", "red": "+/-2%", "green": "+/-0.5%", "blue": "+/-0.25%",
+    "violet": "+/-0.1%", "purple": "+/-0.1%", "grey": "+/-0.05%", "gray": "+/-0.05%",
+    "gold": "+/-5%", "silver": "+/-10%", "none": "+/-20%",
+}
+COLOR_TCR = {
+    "black": "250 ppm/K", "brown": "100 ppm/K", "red": "50 ppm/K", "orange": "15 ppm/K",
+    "yellow": "25 ppm/K", "green": "20 ppm/K", "blue": "10 ppm/K", "violet": "5 ppm/K",
+    "grey": "1 ppm/K", "gray": "1 ppm/K",
+}
+MULT_TO_COLOR = [
+    (0.01, "silver"), (0.1, "gold"), (1, "black"), (10, "brown"), (100, "red"),
+    (1e3, "orange"), (1e4, "yellow"), (1e5, "green"), (1e6, "blue"), (1e7, "violet"),
+    (1e8, "grey"), (1e9, "white"),
+]
+
+
+def calc_resistor(tokens, bands=4):
+    """Decode colour bands OR encode resistance value to 4/5/6-band colours."""
+    if not tokens:
+        raise ValueError("Provide 4, 5, or 6 colour names OR a resistance value (e.g. 4k7).")
+
+    # Check if tokens are colours
+    lower_toks = [t.lower() for t in tokens]
+    if len(lower_toks) in (4, 5, 6) and all(t in COLOR_MULT or t in COLOR_TOL or t in COLOR_TCR for t in lower_toks):
+        n = len(lower_toks)
+        if n == 4:
+            d1, d2, m_c, tol_c = lower_toks
+            if d1 not in COLOR_DIGITS or d2 not in COLOR_DIGITS:
+                raise ValueError(f"Invalid digit colours: {d1}, {d2}")
+            if m_c not in COLOR_MULT:
+                raise ValueError(f"Invalid multiplier colour: {m_c}")
+            sig = COLOR_DIGITS[d1] * 10 + COLOR_DIGITS[d2]
+            val = sig * COLOR_MULT[m_c]
+            tol = COLOR_TOL.get(tol_c, "unknown")
+            working = f"({COLOR_DIGITS[d1]}{COLOR_DIGITS[d2]}) x {COLOR_MULT[m_c]:g} = {fmt_eng(val, 'ohm')}"
+            tcr = None
+        else:
+            d1, d2, d3, m_c, tol_c = lower_toks[:5]
+            if d1 not in COLOR_DIGITS or d2 not in COLOR_DIGITS or d3 not in COLOR_DIGITS:
+                raise ValueError(f"Invalid digit colours: {d1}, {d2}, {d3}")
+            if m_c not in COLOR_MULT:
+                raise ValueError(f"Invalid multiplier colour: {m_c}")
+            sig = COLOR_DIGITS[d1] * 100 + COLOR_DIGITS[d2] * 10 + COLOR_DIGITS[d3]
+            val = sig * COLOR_MULT[m_c]
+            tol = COLOR_TOL.get(tol_c, "unknown")
+            working = f"({COLOR_DIGITS[d1]}{COLOR_DIGITS[d2]}{COLOR_DIGITS[d3]}) x {COLOR_MULT[m_c]:g} = {fmt_eng(val, 'ohm')}"
+            tcr = COLOR_TCR.get(lower_toks[5], "unknown") if n == 6 else None
+
+        lines = [
+            f"Resistor ({n}-band): {fmt_eng(val, 'ohm')} {tol}" + (f" ({tcr})" if tcr else ""),
+            f"  Working : {working}",
+            f"  Nearest : E12={fmt_eng(nearest_e_series(val, E12_BASE), 'ohm')}, "
+            f"E24={fmt_eng(nearest_e_series(val, E24_BASE), 'ohm')}, "
+            f"E96={fmt_eng(nearest_e_series(val, E96_BASE), 'ohm')}",
+        ]
+        return "\n".join(lines)
+
+    if len(tokens) > 1:
+        raise ValueError("Provide either 4/5/6 colour names or a single resistance value (e.g. '4k7').")
+
+    val = parse_value(tokens[0])
+    if val <= 0:
+        raise ValueError("Resistance must be greater than 0.")
+    if bands not in (4, 5, 6):
+        raise ValueError("Band count must be 4, 5, or 6.")
+
+    digits_needed = 2 if bands == 4 else 3
+    exp = math.floor(math.log10(val)) - (digits_needed - 1)
+    sig = round(val / (10.0 ** exp))
+    if sig >= 10 ** digits_needed:
+        sig = round(sig / 10)
+        exp += 1
+    mult = 10.0 ** exp
+    mult_color = None
+    for m_val, m_name in MULT_TO_COLOR:
+        if abs(mult - m_val) / m_val < 1e-6:
+            mult_color = m_name
+            break
+    if not mult_color:
+        raise ValueError(f"Value {fmt_eng(val, 'ohm')} is outside standard colour band multiplier range (0.01 to 1G).")
+
+    digs = [int(ch) for ch in str(sig).zfill(digits_needed)]
+    band_colors = [DIGIT_TO_COLOR[d] for d in digs] + [mult_color]
+    if bands == 4:
+        band_colors.append("gold (+/-5%)")
+    elif bands == 5:
+        band_colors.append("brown (+/-1%)")
+    else:
+        band_colors.extend(["brown (+/-1%)", "brown (100 ppm/K)"])
+
+    actual_val = sig * mult
+    return "\n".join([
+        f"Value {fmt_eng(val, 'ohm')} -> {bands}-band colours: {' - '.join(band_colors)}",
+        f"  Encoded : {sig} x {mult:g} = {fmt_eng(actual_val, 'ohm')}",
+        f"  Nearest : E12={fmt_eng(nearest_e_series(val, E12_BASE), 'ohm')}, "
+        f"E24={fmt_eng(nearest_e_series(val, E24_BASE), 'ohm')}, "
+        f"E96={fmt_eng(nearest_e_series(val, E96_BASE), 'ohm')}",
+    ])
+
+
+# ==============================================================================
+# 2. SMD Resistor Code Calculator (3-digit, 4-digit, R notation, EIA-96)
+# ==============================================================================
+
+EIA96_MULT = {
+    "Z": 0.001, "Y": 0.01, "R": 0.01, "X": 0.1, "S": 0.1,
+    "A": 1.0, "B": 10.0, "H": 10.0, "C": 100.0, "D": 1e3, "E": 1e4, "F": 1e5,
+}
+
+
+def calc_smd(code_raw):
+    """Decode 3-digit, 4-digit, R-notation, and EIA-96 SMD resistor markings."""
+    code = code_raw.strip().upper()
+    if not code:
+        raise ValueError("Provide an SMD resistor code (e.g. 103, 4702, 4R7, R022, 01C).")
+
+    if code in ("0", "00", "000", "0000"):
+        return f"SMD Code '{code}': 0 ohm jumper link."
+
+    # R / M / K notation: e.g. 4R7, R47, 0R22, 4K7, 2M2
+    m_r = re.fullmatch(r"(\d*)([RMK])(\d+)", code)
+    if m_r:
+        whole, letter, frac = m_r.groups()
+        whole_num = int(whole) if whole else 0
+        val = float(f"{whole_num}.{frac}") * {"R": 1.0, "K": 1e3, "M": 1e6}[letter]
+        return f"SMD R-Notation '{code}': {fmt_eng(val, 'ohm')}\n  Working : {whole_num}.{frac} x { {'R':1,'K':1000,'M':1000000}[letter] } = {fmt_eng(val, 'ohm')}"
+
+    # EIA-96: 2 digits (01..96) + multiplier letter
+    m_eia = re.fullmatch(r"(0[1-9]|[1-8]\d|9[0-6])([ZYRXSABCDEFH])", code)
+    if m_eia:
+        idx = int(m_eia.group(1))
+        m_char = m_eia.group(2)
+        base = E96_BASE[idx - 1]
+        # Note: EIA-96 table integer code = base * 100
+        mantissa = round(base * 100)
+        mult = EIA96_MULT[m_char]
+        val = mantissa * mult
+        return (
+            f"SMD EIA-96 '{code}': {fmt_eng(val, 'ohm')} (+/-1%)\n"
+            f"  Working : Code {idx:02d} -> {mantissa}, multiplier '{m_char}' -> x{mult:g} = {fmt_eng(val, 'ohm')}"
+        )
+
+    # Standard 3-digit or 4-digit numeric
+    if re.fullmatch(r"\d{3}", code):
+        sig = int(code[:2])
+        exp = int(code[2])
+        val = sig * (10.0 ** exp)
+        return f"SMD 3-digit '{code}': {fmt_eng(val, 'ohm')}\n  Working : {sig} x 10^{exp} = {fmt_eng(val, 'ohm')}"
+
+    if re.fullmatch(r"\d{4}", code):
+        sig = int(code[:3])
+        exp = int(code[3])
+        val = sig * (10.0 ** exp)
+        return f"SMD 4-digit '{code}': {fmt_eng(val, 'ohm')}\n  Working : {sig} x 10^{exp} = {fmt_eng(val, 'ohm')}"
+
+    raise ValueError(f"Unrecognized SMD resistor code '{code_raw}'. Expected 3-digit, 4-digit, R-notation, or EIA-96 (e.g. 01C).")
+
+
+# ==============================================================================
+# 3. Capacitor Code Calculator (Expanded)
+# ==============================================================================
+
+CAP_TOL_TABLE = {
+    "B": "+/-0.1 pF", "C": "+/-0.25 pF", "D": "+/-0.5 pF",
+    "F": "+/-1%", "G": "+/-2%", "J": "+/-5%", "K": "+/-10%",
+    "M": "+/-20%", "Z": "+80% / -20%",
+}
+CAP_VOLT_TABLE = {
+    "0G": "4 V", "0J": "6.3 V", "1A": "10 V", "1C": "16 V", "1E": "25 V",
+    "1V": "35 V", "1H": "50 V", "2A": "100 V", "2D": "200 V", "2E": "250 V",
+    "2G": "400 V", "2J": "630 V", "3A": "1000 V",
+}
+TANTALUM_CASES = {
+    "A": "3216-18 (1206)", "B": "3528-21 (1210)", "C": "6032-28 (2312)",
+    "D": "7343-31 (2917)", "E": "7343-43 (2917 tall)",
+}
+CAP_SAFETY_NOTE = "Safety note: Always discharge bulk or high-voltage capacitors through a power resistor (e.g. 1k ohm 2-5 W) and verify < 2 V before touching or measuring."
+
+
+def format_cap_units(pf_val):
+    """Return pF, nF, and uF conversions together."""
+    nf_val = pf_val / 1e3
+    uf_val = pf_val / 1e6
+    return f"{pf_val:g} pF | {nf_val:g} nF | {uf_val:g} uF"
+
+
+def calc_cap(raw_tokens, reverse=False):
+    """Decode ceramic/film/electrolytic/tantalum/colour codes or reverse-lookup a value."""
+    joined = " ".join(raw_tokens).strip()
+    if not joined:
+        raise ValueError("Provide a capacitor code (e.g. 104, 472K, 1H104K, '470uF 25V 105C') or use --reverse <value>.")
+
+    if reverse:
+        farads = parse_value(joined)
+        if farads <= 0:
+            raise ValueError("Capacitance must be positive.")
+        pf = farads * 1e12
+        lines = [f"Reverse Capacitor Lookup for {format_cap_units(pf)}:"]
+        if pf < 10:
+            lines.append(f"  Marking : Direct pF value (e.g. {pf:g} or {str(round(pf,1)).replace('.', 'R')}pF)")
+        else:
+            exp = math.floor(math.log10(pf)) - 1
+            sig = round(pf / (10.0 ** exp))
+            if sig >= 100:
+                sig = round(sig / 10)
+                exp += 1
+            if 0 <= exp <= 7:
+                lines.append(f"  3-digit ceramic/film code : {sig:02d}{exp}")
+            else:
+                lines.append("  3-digit code : Outside standard 3-digit ceramic range (typically marked directly in uF).")
+        lines.append(f"  {CAP_SAFETY_NOTE}")
+        return "\n".join(lines)
+
+    # Check vintage capacitor colour code (3, 4, or 5 colours)
+    lower_toks = [t.lower() for t in raw_tokens]
+    if len(lower_toks) >= 3 and all(t in COLOR_DIGITS or t in COLOR_TOL for t in lower_toks):
+        d1, d2, m_c = lower_toks[0], lower_toks[1], lower_toks[2]
+        if d1 in COLOR_DIGITS and d2 in COLOR_DIGITS and m_c in COLOR_MULT:
+            pf = (COLOR_DIGITS[d1] * 10 + COLOR_DIGITS[d2]) * COLOR_MULT[m_c]
+            tol = COLOR_TOL.get(lower_toks[3], "unspecified") if len(lower_toks) >= 4 else "unspecified"
+            return "\n".join([
+                f"Vintage Capacitor Colour Code ({' '.join(lower_toks)}): {format_cap_units(pf)} (Tolerance: {tol})",
+                f"  Working : ({COLOR_DIGITS[d1]}{COLOR_DIGITS[d2]}) x {COLOR_MULT[m_c]:g} pF",
+                f"  {CAP_SAFETY_NOTE}",
+            ])
+
+    # Direct capacitance value shorthand without --reverse: e.g. 100n, 10u, 4.7uF, 4n7, 470pF
+    if len(raw_tokens) == 1:
+        if (
+            joined[-1] in ("p", "n", "u", "µ", "μ")
+            or joined.lower().endswith(("pf", "nf", "uf", "µf", "μf", "mf"))
+            or re.fullmatch(r"\d+[pnuµμ]\d+", joined, re.IGNORECASE)
+        ):
+            return calc_cap([joined], reverse=True)
+
+    # Electrolytic marking e.g. "470uF 25V 105C"
+    if re.search(r"(uF|µF|mF)\b", joined, re.IGNORECASE):
+        cap_m = re.search(r"([0-9]+(?:\.[0-9]+)?\s*(?:uF|µF|mF))", joined, re.IGNORECASE)
+        volt_m = re.search(r"(\d+(?:\.\d+)?\s*V)\b", joined, re.IGNORECASE)
+        temp_m = re.search(r"(\d+\s*C)\b", joined, re.IGNORECASE)
+        farads = parse_value(cap_m.group(1))
+        pf = farads * 1e12
+        lines = [
+            f"Electrolytic Marking '{joined}': {format_cap_units(pf)}",
+            f"  Voltage  : {volt_m.group(1).upper() if volt_m else 'Not specified'}",
+            f"  Temp     : {temp_m.group(1).upper() if temp_m else 'Not specified (common ratings: 85C or 105C)'}",
+            "  Polarity : Polarized! Stripe/minus band marks Negative (-); longer lead on new radial parts is Positive (+).",
+            "  Date code: Often 4 digits/letters (e.g. YYWW or vendor batch code; check manufacturer datasheet for exact format).",
+            f"  {CAP_SAFETY_NOTE}",
+        ]
+        return "\n".join(lines)
+
+    # Tantalum / SMD case + voltage + 3-digit code e.g. "106A", "106 16V", "476C"
+    code = joined.upper().replace(" ", "")
+    m_vc = re.fullmatch(r"([0-9][A-Z])(\d{3})([A-Z])?", code)
+    if m_vc and m_vc.group(1) in CAP_VOLT_TABLE:
+        v_code, digits, tol_ch = m_vc.groups()
+        pf = int(digits[:2]) * (10 ** int(digits[2]))
+        tol_desc = CAP_TOL_TABLE.get(tol_ch, "unspecified") if tol_ch else "unspecified"
+        return "\n".join([
+            f"Capacitor Code '{joined}': {format_cap_units(pf)}",
+            f"  Voltage   : {v_code} -> {CAP_VOLT_TABLE[v_code]}",
+            f"  Tolerance : {tol_ch or '-'} -> {tol_desc}",
+            f"  {CAP_SAFETY_NOTE}",
+        ])
+
+    # Ceramic 3-digit code with optional tolerance letter (e.g. 104, 472, 104K, 220J, 108, 109)
+    m_cer = re.fullmatch(r"(\d{2})(\d)([A-Z])?", code)
+    if m_cer:
+        sig = int(m_cer.group(1))
+        mult_dig = int(m_cer.group(2))
+        extra_ch = m_cer.group(3)
+        trap_note = ""
+        if mult_dig == 8:
+            pf = sig * 0.01
+            trap_note = "Multiplier '8' is a trap value (x0.01 pF) used for sub-pF parts."
+        elif mult_dig == 9:
+            pf = sig * 0.1
+            trap_note = "Multiplier '9' is a trap value (x0.1 pF) used for 1-9.9 pF parts."
+        else:
+            pf = sig * (10 ** mult_dig)
+        lines = [
+            f"Capacitor Code '{joined}': {format_cap_units(pf)}",
+            f"  Working   : {sig} x 10^{mult_dig} pF" if mult_dig < 8 else f"  Working   : {pf:g} pF ({trap_note})",
+        ]
+        if extra_ch:
+            if extra_ch in CAP_TOL_TABLE:
+                lines.append(f"  Tolerance : {extra_ch} -> {CAP_TOL_TABLE[extra_ch]}")
+            if extra_ch in TANTALUM_CASES:
+                lines.append(f"  Tantalum  : If SMD tantalum, suffix '{extra_ch}' can also denote Case {extra_ch} ({TANTALUM_CASES[extra_ch]}); polarized stripe is POSITIVE (+).")
+        lines.append(f"  {CAP_SAFETY_NOTE}")
+        return "\n".join(lines)
+
+    raise ValueError(f"Unrecognized capacitor marking '{joined}'. Try 104, 472K, 1H104K, '470uF 25V', or --reverse 100nF.")
+
+
+# ==============================================================================
+# 4-12. Core Electrical & RF Calculators
+# ==============================================================================
+
+def merge_unit_tokens(tokens):
+    """Merge spaced value+unit pairs like ['12', 'V', '20', 'mA'] -> ['12V', '20mA']."""
+    unit_words = {"v", "mv", "kv", "a", "ma", "ua", "w", "mw", "kw", "ohm", "ohms", "k", "m", "r"}
+    merged = []
+    i = 0
+    while i < len(tokens):
+        cur = tokens[i]
+        if i + 1 < len(tokens) and re.fullmatch(r"[+-]?(?:\d+\.?\d*|\.\d+)", cur) and tokens[i + 1].lower() in unit_words:
+            merged.append(cur + tokens[i + 1])
+            i += 2
+        else:
+            merged.append(cur)
+            i += 1
+    return merged
+
+
+def parse_ohms_shorthand(tokens):
+    """Infer V, I, R, P from positional tokens like ['12V', '20mA'] or ['12', 'V', '20', 'mA']."""
+    merged = merge_unit_tokens(tokens)
+    inferred = {}
+    for tok in merged:
+        low = tok.lower()
+        if low.endswith("v") and not low.endswith("va"):
+            key = "v"
+        elif low.endswith("a") and not low.endswith("va"):
+            key = "i"
+        elif low.endswith("w"):
+            key = "p"
+        elif low.endswith(("ohm", "ohms", "Ω")) or re.fullmatch(r"\d+[rRkKmM]\d*", tok) or re.fullmatch(r"(?:\d+\.?\d*|\.\d+)[rRkKmM]", tok):
+            key = "r"
+        else:
+            raise ValueError(f"Cannot infer unit for '{tok}' in shorthand. Attach V, A/mA, ohm/k/M, or W, or use --v/--i/--r/--p.")
+        if key in inferred:
+            raise ValueError(f"Multiple '{key}' values provided in ohms shorthand.")
+        inferred[key] = tok
+    return inferred
+
+
+def calc_ohms(v=None, i=None, r=None, p=None):
+    """Solve Ohm's law and power from any two known parameters."""
+    known = {k: val for k, val in (("v", v), ("i", i), ("r", r), ("p", p)) if val is not None}
+    if len(known) != 2:
+        raise ValueError("Provide exactly two of --v, --i, --r, --p.")
+
+    V = parse_value(v) if v is not None else None
+    I = parse_value(i) if i is not None else None
+    R = parse_value(r) if r is not None else None
+    P = parse_value(p) if p is not None else None
+
+    if R is not None and R <= 0:
+        raise ValueError("Resistance must be > 0.")
+
+    if V is not None and I is not None:
+        if I == 0:
+            raise ValueError("Current cannot be 0 when solving R from V and I.")
+        R = V / I
+        P = V * I
+        work = f"R = V/I = {V:g}/{I:g}, P = V*I = {V:g}*{I:g}"
+    elif V is not None and R is not None:
+        I = V / R
+        P = (V * V) / R
+        work = f"I = V/R = {V:g}/{R:g}, P = V^2/R"
+    elif V is not None and P is not None:
+        if V == 0:
+            raise ValueError("Voltage cannot be 0 when solving I from P and V.")
+        I = P / V
+        R = (V * V) / P if P != 0 else float("inf")
+        work = "I = P/V, R = V^2/P"
+    elif I is not None and R is not None:
+        V = I * R
+        P = I * I * R
+        work = "V = I*R, P = I^2*R"
+    elif I is not None and P is not None:
+        if I == 0:
+            raise ValueError("Current cannot be 0 when solving V from P and I.")
+        V = P / I
+        R = P / (I * I)
+        work = "V = P/I, R = P/I^2"
+    elif R is not None and P is not None:
+        if P < 0:
+            raise ValueError("Power cannot be negative.")
+        V = math.sqrt(P * R)
+        I = math.sqrt(P / R)
+        work = "V = sqrt(P*R), I = sqrt(P/R)"
+
+    return "\n".join([
+        "Ohm's Law & Power:",
+        f"  Voltage (V)    : {fmt_eng(V, 'V')}",
+        f"  Current (I)    : {fmt_eng(I, 'A')}",
+        f"  Resistance (R) : {fmt_eng(R, 'ohm')}",
+        f"  Power (P)      : {fmt_eng(P, 'W')}",
+        f"  Working        : {work}",
+    ])
+
+
+def calc_divider(vin_raw, r1_raw=None, r2_raw=None, rload_raw=None, vout_raw=None):
+    """Calculate unloaded/loaded voltage divider or suggest E24 pairs for target Vout."""
+    vin = parse_value(vin_raw)
+    if vout_raw is not None:
+        vout = parse_value(vout_raw)
+        if vout <= 0 or vout >= vin:
+            raise ValueError("Target Vout must be > 0 and < Vin.")
+        target_ratio = vout / vin
+        best_pairs = []
+        for mult1 in (1e2, 1e3, 1e4):
+            for b1 in E24_BASE:
+                r1 = b1 * mult1
+                ideal_r2 = r1 * vout / (vin - vout)
+                r2 = nearest_e_series(ideal_r2, E24_BASE)
+                actual_vout = vin * r2 / (r1 + r2)
+                err_pct = abs(actual_vout - vout) / vout * 100.0
+                best_pairs.append((err_pct, r1, r2, actual_vout))
+        best_pairs.sort(key=lambda x: x[0])
+        lines = [f"Voltage Divider E24 Suggestions (Vin={fmt_eng(vin, 'V')}, target Vout={fmt_eng(vout, 'V')}):"]
+        for err, r1, r2, av in best_pairs[:4]:
+            iq = vin / (r1 + r2)
+            lines.append(f"  R1={fmt_eng(r1, 'ohm')}, R2={fmt_eng(r2, 'ohm')} -> Vout={av:.4f} V (error {err:.2f}%, Iq={fmt_eng(iq, 'A')})")
+        return "\n".join(lines)
+
+    if r1_raw is None or r2_raw is None:
+        raise ValueError("Provide --r1 and --r2, or --vout for E24 resistor suggestions.")
+    r1 = parse_value(r1_raw)
+    r2 = parse_value(r2_raw)
+    if r1 < 0 or r2 <= 0:
+        raise ValueError("R1 must be >= 0 and R2 must be > 0.")
+    vout_unloaded = vin * r2 / (r1 + r2)
+    lines = [
+        f"Voltage Divider (Vin={fmt_eng(vin, 'V')}, R1={fmt_eng(r1, 'ohm')}, R2={fmt_eng(r2, 'ohm')}):",
+        f"  Unloaded Vout : {vout_unloaded:.4f} V  (Formula: Vin * R2 / (R1 + R2))",
+        f"  Divider I     : {fmt_eng(vin / (r1 + r2), 'A')}",
+    ]
+    if rload_raw is not None:
+        rl = parse_value(rload_raw)
+        if rl <= 0:
+            raise ValueError("Load resistance must be > 0.")
+        r2_eff = (r2 * rl) / (r2 + rl)
+        vout_loaded = vin * r2_eff / (r1 + r2_eff)
+        lines.append(f"  Loaded Vout   : {vout_loaded:.4f} V  (with Rload={fmt_eng(rl, 'ohm')}, R2||Rload={fmt_eng(r2_eff, 'ohm')})")
+    return "\n".join(lines)
+
+
+def calc_led(vs_raw, vf_raw, if_raw, count=1):
+    """Calculate LED series resistor, standard E24 value, power, and 2x safety margin."""
+    vs = parse_value(vs_raw)
+    vf = parse_value(vf_raw)
+    if_a = parse_value(if_raw)
+    if count < 1:
+        raise ValueError("LED count must be >= 1.")
+    total_vf = vf * count
+    if vs <= total_vf:
+        raise ValueError(f"Supply voltage ({vs:g} V) must exceed total LED forward voltage ({total_vf:g} V).")
+    if if_a <= 0:
+        raise ValueError("LED current must be > 0.")
+
+    v_drop = vs - total_vf
+    r_exact = v_drop / if_a
+    r_e24 = nearest_e_series(r_exact, E24_BASE)
+    i_actual = v_drop / r_e24
+    p_res = (i_actual ** 2) * r_e24
+    p_rec = p_res * 2.0
+    warn = " [WARNING: exceeds 0.25 W standard resistor; use >= 0.5 W or 1 W]" if p_rec > 0.25 else ""
+
+    return "\n".join([
+        f"LED Series Resistor ({count}x LED, Vf={vf:g} V each, Vs={vs:g} V, target If={fmt_eng(if_a, 'A')}):",
+        f"  Exact R      : {fmt_eng(r_exact, 'ohm')}  (Formula: (Vs - {count}*Vf) / If = {v_drop:g} / {if_a:g})",
+        f"  Nearest E24  : {fmt_eng(r_e24, 'ohm')} -> actual If = {fmt_eng(i_actual, 'A')}",
+        f"  Resistor P   : {fmt_eng(p_res, 'W')} (recommend >= {fmt_eng(p_rec, 'W')} rating for 2x safety margin){warn}",
+    ])
+
+
+def calc_series_parallel(mode, kind, values_raw):
+    """Compute series or parallel total resistance or capacitance."""
+    if not values_raw:
+        raise ValueError("Provide at least one component value.")
+    vals = [parse_value(v) for v in values_raw]
+    if any(v <= 0 for v in vals):
+        raise ValueError("All component values must be > 0.")
+
+    unit = "ohm" if kind == "r" else "F"
+    if (kind == "r" and mode == "series") or (kind == "c" and mode == "parallel"):
+        total = sum(vals)
+        formula = "Sum: X_total = X1 + X2 + ..."
+    else:
+        total = 1.0 / sum(1.0 / v for v in vals)
+        formula = "Reciprocal: 1 / X_total = 1/X1 + 1/X2 + ..."
+
+    return "\n".join([
+        f"{kind.upper()} {mode.title()} ({len(vals)} components): {fmt_eng(total, unit)}",
+        f"  Inputs  : {', '.join(fmt_eng(v, unit) for v in vals)}",
+        f"  Formula : {formula}",
+    ])
+
+
+def calc_trace(current_raw, temp_rise_c=10.0, oz=1.0, layer="external"):
+    """IPC-2221 PCB trace width calculator with explicit limits."""
+    amps = parse_value(current_raw)
+    if amps <= 0 or temp_rise_c <= 0 or oz <= 0:
+        raise ValueError("Current, temperature rise, and copper weight must be > 0.")
+    k = 0.048 if layer == "external" else 0.024
+    b = 0.44
+    c = 0.725
+    area_mil2 = (amps / (k * (temp_rise_c ** b))) ** (1.0 / c)
+    thickness_mil = oz * 1.378
+    width_mil = area_mil2 / thickness_mil
+    width_mm = width_mil * 0.0254
+    return "\n".join([
+        f"PCB Trace Width (IPC-2221, {layer} layer, {amps:g} A, +{temp_rise_c:g} C rise, {oz:g} oz copper):",
+        f"  Width   : {width_mm:.3f} mm ({width_mil:.2f} mil)",
+        f"  Area    : {area_mil2:.1f} sq mil (Formula: I = k * dT^0.44 * A^0.725, k={k})",
+        "  Limits  : IPC-2221 is empirical for steady DC up to ~35 A on standard FR-4; it ignores adjacent planes and tight enclosures.",
+    ])
+
+
+def calc_db(mode, val1_raw, val2_raw=None):
+    """Decibel, dBm, and dBW conversions."""
+    v1 = float(val1_raw)
+    if mode in ("power", "voltage"):
+        if val2_raw is None:
+            raise ValueError(f"Mode '{mode}' requires two values: input and output.")
+        v2 = float(val2_raw)
+        if v1 <= 0 or v2 <= 0:
+            raise ValueError("Ratios require positive values.")
+        mult = 10.0 if mode == "power" else 20.0
+        db = mult * math.log10(v2 / v1)
+        return f"Gain/Loss ({mode}): {db:+.3f} dB  (Formula: {mult:g} * log10({v2:g}/{v1:g}))"
+    if mode == "dbm2w":
+        mw = 10.0 ** (v1 / 10.0)
+        return f"{v1:g} dBm = {mw:.6g} mW ({fmt_eng(mw / 1000.0, 'W')})  [P_mW = 10^(dBm/10)]"
+    if mode == "w2dbm":
+        w = parse_value(val1_raw)
+        if w <= 0:
+            raise ValueError("Power must be > 0.")
+        dbm = 10.0 * math.log10(w * 1000.0)
+        return f"{fmt_eng(w, 'W')} = {dbm:.3f} dBm  [dBm = 10*log10(P_mW)]"
+    if mode == "dbw2w":
+        w = 10.0 ** (v1 / 10.0)
+        return f"{v1:g} dBW = {fmt_eng(w, 'W')}"
+    raise ValueError(f"Unknown dB mode: {mode}")
+
+
+def calc_freq(freq_raw, vf=0.95):
+    """Frequency, wavelength, period, and antenna lengths (shared RF physics)."""
+    hz = parse_value(freq_raw)
+    if hz <= 0 or not (0 < vf <= 1.0):
+        raise ValueError("Frequency must be > 0 and velocity factor in (0, 1].")
+    c = 299792458.0
+    lam = c / hz
+    period = 1.0 / hz
+    qwave = (lam / 4.0) * vf
+    hwave = (lam / 2.0) * vf
+    return "\n".join([
+        f"Frequency & Antenna Lengths ({fmt_eng(hz, 'Hz')}, VF={vf:g}):",
+        f"  Wavelength  : {lam:.4f} m  (c / f)",
+        f"  Period      : {fmt_eng(period, 's')}  (1 / f)",
+        f"  1/4-Wave    : {qwave:.4f} m ({qwave * 3.28084:.3f} ft)",
+        f"  1/2-Wave    : {hwave:.4f} m ({hwave * 3.28084:.3f} ft, dipole leg = {hwave/2:.4f} m each)",
+    ])
+
+
+def calc_reactance(freq_raw=None, cap_raw=None, ind_raw=None):
+    """Compute Xc, Xl, and/or LC resonant frequency f0."""
+    f = parse_value(freq_raw) if freq_raw else None
+    c = parse_value(cap_raw) if cap_raw else None
+    l = parse_value(ind_raw) if ind_raw else None
+    lines = ["Reactance & Resonance:"]
+    if f is not None and c is not None:
+        if f <= 0 or c <= 0:
+            raise ValueError("Frequency and capacitance must be > 0.")
+        xc = 1.0 / (2.0 * math.pi * f * c)
+        lines.append(f"  Xc = {fmt_eng(xc, 'ohm')}  (1 / (2*pi*f*C))")
+    if f is not None and l is not None:
+        if f <= 0 or l <= 0:
+            raise ValueError("Frequency and inductance must be > 0.")
+        xl = 2.0 * math.pi * f * l
+        lines.append(f"  Xl = {fmt_eng(xl, 'ohm')}  (2*pi*f*L)")
+    if l is not None and c is not None:
+        if l <= 0 or c <= 0:
+            raise ValueError("Inductance and capacitance must be > 0.")
+        f0 = 1.0 / (2.0 * math.pi * math.sqrt(l * c))
+        z0 = math.sqrt(l / c)
+        lines.append(f"  Resonance f0 = {fmt_eng(f0, 'Hz')}  (1 / (2*pi*sqrt(L*C))), Z0 = {fmt_eng(z0, 'ohm')}")
+    if len(lines) == 1:
+        raise ValueError("Provide (--freq and --c/--l) or (--l and --c).")
+    return "\n".join(lines)
+
+
+def calc_battery(cap_raw, load_raw, eff=0.85):
+    """Estimate battery runtime from capacity, load current, and efficiency."""
+    cap_ah = parse_value(cap_raw)
+    load_a = parse_value(load_raw)
+    if cap_ah <= 0 or load_a <= 0 or not (0 < eff <= 1.0):
+        raise ValueError("Capacity and load must be > 0, efficiency in (0, 1].")
+    hours_ideal = cap_ah / load_a
+    hours_est = hours_ideal * eff
+    return "\n".join([
+        f"Battery Runtime ({fmt_eng(cap_ah, 'Ah')}, load {fmt_eng(load_a, 'A')}, efficiency {eff*100:.0f}%):",
+        f"  Ideal     : {hours_ideal:.2f} hours",
+        f"  Estimated : {hours_est:.2f} hours ({hours_est*60:.0f} min)",
+        "  Derating  : Lead-acid loses capacity rapidly above 0.2C (Peukert effect); cold weather and Li-ion low-voltage cutoff also reduce usable runtime.",
+    ])
+
+
+# ==============================================================================
+# Serial & USB Bench Tools
+# ==============================================================================
+
+USB_CHIPSETS = {
+    "0403": "FTDI",
+    "1a86": "WCH CH340/CH341",
+    "10c4": "Silicon Labs CP210x",
+    "067b": "Prolific PL2303",
+    "2341": "Arduino",
+    "2a03": "Arduino",
+    "303a": "Espressif ESP32 Native USB",
+    "2e8a": "Raspberry Pi RP2040",
+}
+
+
+def _read_sysfs(path):
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            return f.read().strip()
+    except Exception:
+        return ""
+
+
+def _find_usb_parent(dev_sys_path):
+    cur = os.path.realpath(dev_sys_path)
+    for _ in range(6):
+        if os.path.isfile(os.path.join(cur, "idVendor")):
+            return cur
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
+    return None
+
+
+def cmd_serial_list(fix_group=False):
+    ports = sorted(glob.glob("/dev/ttyUSB*") + glob.glob("/dev/ttyACM*") + glob.glob("/dev/ttyS*"))
+    if not ports:
+        print("No serial ports (/dev/ttyUSB*, /dev/ttyACM*, /dev/ttyS*) detected.")
+        return 0
+
+    blocked_any = False
+    print(f"{'PORT':<14} {'VID:PID':<11} {'CHIPSET / DRIVER':<28} {'PERMS':<11} ACCESS")
+    print("-" * 80)
+    for port in ports:
+        name = os.path.basename(port)
+        sys_dev = f"/sys/class/tty/{name}/device"
+        vid_pid = "-"
+        chipset = "-"
+        driver = os.path.basename(os.path.realpath(os.path.join(sys_dev, "driver"))) if os.path.exists(os.path.join(sys_dev, "driver")) else "-"
+        usb_dir = _find_usb_parent(sys_dev) if os.path.exists(sys_dev) else None
+        if usb_dir:
+            vid = _read_sysfs(os.path.join(usb_dir, "idVendor")).lower()
+            pid = _read_sysfs(os.path.join(usb_dir, "idProduct")).lower()
+            vid_pid = f"{vid}:{pid}"
+            chipset = USB_CHIPSETS.get(vid, _read_sysfs(os.path.join(usb_dir, "product")) or "USB Serial")
+        try:
+            st = os.stat(port)
+            mode_str = oct(st.st_mode & 0o777)
+        except Exception:
+            mode_str = "?"
+        can_rw = os.access(port, os.R_OK | os.W_OK)
+        access_str = "OK" if can_rw else "BLOCKED (needs dialout)"
+        if not can_rw and ("ttyUSB" in name or "ttyACM" in name):
+            blocked_any = True
+        desc = f"{chipset} ({driver})"
+        print(f"{port:<14} {vid_pid:<11} {desc[:28]:<28} {mode_str:<11} {access_str}")
+
+    if blocked_any:
+        user = os.environ.get("USER") or "your_user"
+        print(f"\nAccess blocked on one or more USB serial ports. Fix safely with:")
+        print(f"  sudo usermod -aG dialout {user}   (then log out and back in)")
+        print("Never run chmod 666 on /dev/tty* devices.")
+        if fix_group and sys.stdin.isatty() and sys.stdout.isatty():
+            ans = input(f"Add '{user}' to dialout group now? [y/N] ").strip().lower()
+            if ans in ("y", "yes"):
+                subprocess.run(["sudo", "usermod", "-aG", "dialout", user])
+    return 0
+
+
+def cmd_serial_monitor(port, baud=115200, logfile=None):
+    if not os.path.exists(port):
+        print(f"Error: serial port '{port}' does not exist.", file=sys.stderr)
+        return 1
+    if shutil.which("picocom"):
+        cmd = ["picocom", "-b", str(baud)]
+        if logfile:
+            cmd.extend(["--logfile", logfile])
+        cmd.append(port)
+        print(f"[*] Launching picocom ({baud} baud, exit with Ctrl+A Ctrl+X)...")
+        return subprocess.call(cmd)
+    if shutil.which("minicom"):
+        cmd = ["minicom", "-b", str(baud), "-D", port]
+        if logfile:
+            cmd.extend(["-C", logfile])
+        print(f"[*] Launching minicom ({baud} baud, exit with Ctrl+A X)...")
+        return subprocess.call(cmd)
+    print("Error: neither 'picocom' nor 'minicom' is installed.", file=sys.stderr)
+    print("Install the electronics pack with: sudo revenant-packs install electronics", file=sys.stderr)
+    return 1
+
+
+def cmd_usb_list():
+    devs = []
+    for d in sorted(glob.glob("/sys/bus/usb/devices/*")):
+        vid = _read_sysfs(os.path.join(d, "idVendor"))
+        pid = _read_sysfs(os.path.join(d, "idProduct"))
+        if not vid or not pid:
+            continue
+        mfr = _read_sysfs(os.path.join(d, "manufacturer")) or "-"
+        prod = _read_sysfs(os.path.join(d, "product")) or "-"
+        cls = _read_sysfs(os.path.join(d, "bDeviceClass")) or "-"
+        spd = _read_sysfs(os.path.join(d, "speed")) or "-"
+        devs.append((f"{vid}:{pid}", mfr, prod, cls, f"{spd} Mbps" if spd != "-" else "-"))
+
+    if devs:
+        print(f"{'VID:PID':<11} {'VENDOR':<18} {'PRODUCT':<28} {'CLASS':<6} SPEED")
+        print("-" * 78)
+        for vp, mfr, prod, cls, spd in devs:
+            print(f"{vp:<11} {mfr[:18]:<18} {prod[:28]:<28} {cls:<6} {spd}")
+        return 0
+
+    if shutil.which("lsusb"):
+        return subprocess.call(["lsusb"])
+    print("No USB devices found via sysfs and 'lsusb' is not installed.")
+    return 0
+
+
+# ==============================================================================
+# Curated Component & SMD Marking Lookup + Pattern Decode
+# ==============================================================================
+
+def load_parts_db():
+    path = get_parts_db_path()
+    if not os.path.isfile(path):
+        return {"parts": [], "smd_markings": []}
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def decode_part_pattern(query):
+    """Explain well-known family prefixes and warn about manufacturer suffixes."""
+    q = query.strip().upper()
+    hints = []
+    if re.match(r"^(SN)?74HCT\d+", q):
+        hints.append("74HCT family: High-speed CMOS with TTL-compatible inputs (4.5-5.5 V supply).")
+    elif re.match(r"^(SN)?74HC\d+", q):
+        hints.append("74HC family: High-speed CMOS logic (2.0-6.0 V supply).")
+    elif re.match(r"^(SN)?74LS\d+", q):
+        hints.append("74LS family: Low-Power Schottky TTL (4.75-5.25 V supply).")
+    elif re.match(r"^CD40\d+", q):
+        hints.append("CD4000 family: Classic 4000-series CMOS (3.0-15 V supply).")
+    elif re.match(r"^(LM|L)?78\d{2}", q):
+        hints.append("78xx series: Fixed positive linear voltage regulator (last two digits = output volts).")
+    elif re.match(r"^(LM|L)?79\d{2}", q):
+        hints.append("79xx series: Fixed negative linear voltage regulator (pinout differs from 78xx).")
+
+    if re.search(r"(N|P|E)$", q):
+        hints.append("Suffix note: trailing N/P/E often indicates DIP through-hole, but varies by manufacturer.")
+    elif re.search(r"(D|DT|DR|SO|S)$", q):
+        hints.append("Suffix note: trailing D/DR/SO often indicates SOIC SMD, but varies by manufacturer.")
+
+    if not hints:
+        return None
+    hints.append("Pattern decode warning: temperature grade, speed, and package suffixes are manufacturer-specific and cannot be decoded reliably without the datasheet.")
+    return "\n  ".join(hints)
+
+
+def cmd_part_lookup(query):
+    q = query.strip()
+    if not q:
+        raise ValueError("Provide a part number or keyword (e.g. LM358, IRF540N, 74HC595).")
+    q_up = q.upper()
+    db = load_parts_db()
+    exact, partial = [], []
+
+    for entry in db.get("parts", []):
+        pname = entry["part"].upper()
+        aliases = [a.upper() for a in entry.get("aliases", [])]
+        if q_up == pname or q_up in aliases:
+            exact.append(entry)
+        elif q_up in pname or any(q_up in a for a in aliases) or q_up in entry.get("function", "").upper():
+            partial.append(entry)
+
+    matches = exact + partial
+    if matches:
+        for idx, e in enumerate(matches[:5]):
+            if idx:
+                print("-" * 60)
+            print(f"Part     : {e['part']} ({e.get('family', '')})")
+            print(f"Source   : {e.get('source', 'curated database')}")
+            print(f"Function : {e.get('function', '')}")
+            print(f"Supply   : {e.get('supply', '')}")
+            print(f"Ratings  : {e.get('ratings', '')}")
+            for pkg, pins in (e.get("pinouts") or {}).items():
+                print(f"Pinout [{pkg}] : {pins}")
+            if e.get("notes"):
+                print(f"Notes    : {e['notes']}")
+            for sub in e.get("substitutes", []):
+                print(f"Check sub: {sub['part']} -> verify {sub['checks']}")
+        return 0
+
+    # Fallback: check user datasheet FTS index
+    ds_res = search_datasheets(q, limit=3)
+    if "No matching" not in ds_res and "No datasheets" not in ds_res:
+        print("Source: user datasheet index")
+        print(ds_res)
+        return 0
+
+    # Fallback: pattern decode
+    pat = decode_part_pattern(q)
+    if pat:
+        print(f"Part '{q}' is not in the curated database or user datasheet index.")
+        print("Source: pattern decode")
+        print(f"  {pat}")
+        print(f"Add its PDF datasheet locally with: revenant-bench datasheet add <path.pdf> --tag {q}")
+        return 0
+
+    print(f"Part '{q}' was not found in the curated database or user datasheet index.")
+    print("No ratings or pinout will be guessed. Add a local PDF datasheet with:")
+    print(f"  revenant-bench datasheet add <path.pdf> --tag {q}")
+    return 0
+
+
+def cmd_smdmark_lookup(code_raw):
+    code = code_raw.strip().upper()
+    if not code:
+        raise ValueError("Provide an SMD top-marking code (e.g. 1AM, A7, 702, 662K).")
+    db = load_parts_db()
+    hits = [m for m in db.get("smd_markings", []) if m["code"].upper() == code]
+    if not hits:
+        hits = [m for m in db.get("smd_markings", []) if code in m["code"].upper()]
+
+    if not hits:
+        print(f"No SMD marking match for '{code}' in curated database.")
+        print("SMD top markings are often reused across vendors. Check package pin count and measure junctions in-circuit.")
+        return 0
+
+    print(f"SMD Marking Lookup for '{code}' (Source: curated database):")
+    print("WARNING: SMD marking codes are ambiguous across manufacturers. Confirm package, pin count, and circuit wiring before replacing.")
+    for h in hits:
+        print(f"  - [{h['code']}] {h['part']} ({h['package']}): {h['notes']}")
+    return 0
+
+
+# ==============================================================================
+# Searchable Formulas Reference
+# ==============================================================================
+
+FORMULAS = [
+    {
+        "id": "ohms-law",
+        "topic": "Ohm's Law & DC Power",
+        "keywords": ["ohm", "voltage", "current", "resistance", "power", "watt"],
+        "formula": "V = I * R   |   P = V * I = I^2 * R = V^2 / R",
+        "symbols": "V = voltage (V), I = current (A), R = resistance (ohm), P = power (W)",
+        "example": "12 V across 470 ohm -> I = 12/470 = 25.53 mA, P = 12^2/470 = 306.4 mW",
+        "calc": "revenant-bench ohms --v 12 --r 470",
+    },
+    {
+        "id": "series-parallel",
+        "topic": "Series & Parallel Resistors / Capacitors",
+        "keywords": ["series", "parallel", "resistor", "capacitor", "equivalent"],
+        "formula": "R_ser = R1+R2+...  |  1/R_par = 1/R1+1/R2+...  (Capacitors reverse: C_par = C1+C2, 1/C_ser = 1/C1+1/C2)",
+        "symbols": "R in ohms, C in farads",
+        "example": "Two 10k ohm in parallel -> R = 1 / (1/10k + 1/10k) = 5k ohm",
+        "calc": "revenant-bench series-parallel parallel r 10k 10k",
+    },
+    {
+        "id": "voltage-divider",
+        "topic": "Voltage Divider (Unloaded & Loaded)",
+        "keywords": ["divider", "voltage", "r1", "r2", "adc", "level"],
+        "formula": "Vout = Vin * R2 / (R1 + R2)   |   Loaded: replace R2 with (R2 || Rload)",
+        "symbols": "Vin, Vout (V); R1 top resistor, R2 bottom resistor, Rload load (ohm)",
+        "example": "Vin=12 V, R1=10k, R2=3.9k -> Vout = 12 * 3.9k / 13.9k = 3.367 V",
+        "calc": "revenant-bench divider --vin 12 --r1 10k --r2 3k9",
+    },
+    {
+        "id": "led-resistor",
+        "topic": "LED Series Resistor & Power",
+        "keywords": ["led", "diode", "resistor", "forward", "power"],
+        "formula": "R = (Vs - N*Vf) / If   |   P_R = If^2 * R  (rate resistor >= 2 * P_R)",
+        "symbols": "Vs = supply (V), Vf = LED forward voltage (V), N = LEDs in series, If = current (A)",
+        "example": "Vs=12 V, Vf=2.0 V, If=15 mA -> R = 10 / 0.015 = 667 ohm (E24: 680 ohm)",
+        "calc": "revenant-bench led --vs 12 --vf 2.0 --if 15m",
+    },
+    {
+        "id": "rc-rl-filter",
+        "topic": "RC / RL Time Constant, Cutoff & Filters",
+        "keywords": ["rc", "rl", "tau", "time constant", "cutoff", "filter", "low-pass", "high-pass"],
+        "formula": "tau_RC = R * C   |   tau_RL = L / R   |   fc = 1 / (2 * pi * R * C)",
+        "symbols": "tau = time constant (s), fc = -3 dB cutoff (Hz), R (ohm), C (F), L (H)",
+        "example": "R=10k, C=100nF -> tau = 1 ms, fc = 1 / (2*pi*10k*100n) = 159.15 Hz",
+        "calc": "revenant-bench reactance --freq 159.15 --c 100n",
+    },
+    {
+        "id": "reactance-resonance",
+        "topic": "Reactance, LC Resonance & Q Factor",
+        "keywords": ["reactance", "xc", "xl", "resonance", "lc", "q factor", "filter"],
+        "formula": "Xc = 1/(2*pi*f*C)  |  Xl = 2*pi*f*L  |  f0 = 1/(2*pi*sqrt(L*C))  |  Q_ser = (1/R)*sqrt(L/C)",
+        "symbols": "f, f0 (Hz), L (H), C (F), R (ohm), Q dimensionless",
+        "example": "L=10uH, C=100pF -> f0 = 5.033 MHz, Z0 = 316.2 ohm",
+        "calc": "revenant-bench reactance --l 10u --c 100p",
+    },
+    {
+        "id": "555-timer",
+        "topic": "NE555 Astable & Monostable Timing",
+        "keywords": ["555", "ne555", "astable", "monostable", "pwm", "frequency", "duty"],
+        "formula": "Astable: f = 1.44 / ((R1 + 2*R2)*C), Duty = (R1+R2)/(R1+2*R2)  |  Monostable: t = 1.1 * R * C",
+        "symbols": "R1, R2 (ohm), C (F), f (Hz), t (s)",
+        "example": "Monostable R=100k, C=10uF -> t = 1.1 * 100k * 10u = 1.1 s",
+        "calc": "revenant-bench part NE555",
+    },
+    {
+        "id": "transistor-bias",
+        "topic": "BJT Biasing, Gain & Saturation",
+        "keywords": ["bjt", "transistor", "bias", "gain", "hfe", "emitter", "saturation"],
+        "formula": "Ic = hFE * Ib (active)  |  Switch saturation: Ib >= Ic / 10, Rb = (Vdrive - 0.7) / Ib",
+        "symbols": "Ic, Ib (A), hFE DC gain, Vdrive (V), Rb (ohm)",
+        "example": "Load Ic=100 mA from 3.3 V GPIO -> Ib=10 mA -> Rb = (3.3-0.7)/0.01 = 260 ohm (use 270 ohm)",
+        "calc": "revenant-bench ohms --v 2.6 --i 10m",
+    },
+    {
+        "id": "opamp-gains",
+        "topic": "Op-Amp Gain, Differential, Integrator & Schmitt Trigger",
+        "keywords": ["opamp", "op-amp", "inverting", "non-inverting", "differential", "integrator", "differentiator", "schmitt"],
+        "formula": "Inv: Av = -Rf/Rin | Non-inv: Av = 1 + Rf/Rg | Diff: Vout=(Rf/R1)*(V2-V1) | Integrator: Vout = -1/(RC)*int(Vin dt) | Schmitt: Vth = Vref +/- (R1/(R1+R2))*Vsat",
+        "symbols": "Av voltage gain, Rf feedback (ohm), Rin/Rg input/ground (ohm)",
+        "example": "Non-inverting Rf=10k, Rg=1k -> Av = 1 + 10 = 11",
+        "calc": "revenant-bench part LM358",
+    },
+    {
+        "id": "regulator-rectifier",
+        "topic": "Linear Regulator Heat & Rectifier Smoothing Capacitor",
+        "keywords": ["regulator", "7805", "lm317", "ripple", "rectifier", "smoothing", "heatsink"],
+        "formula": "P_reg = (Vin - Vout) * Iout   |   Vout_LM317 = 1.25*(1 + R2/R1)   |   C_smooth = Iload / (f_ripple * V_ripple)",
+        "symbols": "P_reg (W), f_ripple = 100 Hz (50 Hz full-wave) or 120 Hz (60 Hz), V_ripple (Vpp)",
+        "example": "1 A load, 100 Hz full-wave, max 1 Vpp ripple -> C = 1 / (100 * 1) = 10,000 uF",
+        "calc": "revenant-bench part LM317",
+    },
+    {
+        "id": "db-antenna",
+        "topic": "Decibels, Antenna Length & Transmission Lines",
+        "keywords": ["db", "dbm", "antenna", "wavelength", "dipole", "swr", "rf"],
+        "formula": "dB_P = 10*log10(P2/P1)  |  dB_V = 20*log10(V2/V1)  |  lambda = c/f  |  1/2-wave = (c/(2*f))*VF",
+        "symbols": "c = 299792458 m/s, f (Hz), VF velocity factor (~0.95 wire)",
+        "example": "145 MHz quarter-wave whip (VF=0.95) -> (299792458/145e6)/4 * 0.95 = 0.491 m",
+        "calc": "revenant-bench freq 145M",
+    },
+    {
+        "id": "battery-solar",
+        "topic": "Battery Runtime & Solar Charge Estimate",
+        "keywords": ["battery", "runtime", "solar", "charge", "mah", "ah"],
+        "formula": "Runtime_h = (Ah / I_load) * efficiency   |   Solar_h = (Wh_needed / (P_panel * 0.7))",
+        "symbols": "Ah capacity, I_load (A), Wh = V * Ah",
+        "example": "10 Ah battery at 1 A load, 85% efficiency -> 8.5 hours",
+        "calc": "revenant-bench battery 10Ah 1A",
+    },
+    {
+        "id": "pcb-trace-via",
+        "topic": "PCB Trace Width & Via Current (IPC-2221)",
+        "keywords": ["pcb", "trace", "via", "current", "copper", "ipc-2221", "temp"],
+        "formula": "I = k * dT^0.44 * A^0.725  (k=0.048 ext, 0.024 int; A in mil^2; 1 oz = 1.378 mil)",
+        "symbols": "I current (A), dT temp rise (C), A cross-section (sq mil)",
+        "example": "2 A external 1 oz copper at +10 C rise -> ~0.78 mm (30.7 mil) trace width",
+        "calc": "revenant-bench trace 2A",
+    },
+]
+
+
+def cmd_formulas(query=None, markdown=False):
+    q = (query or "").strip().lower()
+    hits = []
+    for f in FORMULAS:
+        if not q:
+            hits.append(f)
+        else:
+            hay = " ".join([f["topic"], f["formula"], f["symbols"], " ".join(f["keywords"])]).lower()
+            if q in hay:
+                hits.append(f)
+
+    if not hits:
+        print(f"No formula matched '{query}'. Run 'revenant-bench formulas' to list all topics.")
+        return 0
+
+    out = []
+    for f in hits:
+        if markdown:
+            out.append(f"### {f['topic']}\n- **Formula**: `{f['formula']}`\n- **Symbols**: {f['symbols']}\n- **Example**: {f['example']}\n- **Calculator**: `{f['calc']}`\n")
+        else:
+            out.append(
+                f"[{f['topic']}]\n"
+                f"  Formula    : {f['formula']}\n"
+                f"  Symbols    : {f['symbols']}\n"
+                f"  Example    : {f['example']}\n"
+                f"  Calculator : {f['calc']}"
+            )
+    print("\n\n".join(out))
+    return 0
+
+
+# ==============================================================================
+# PDF Datasheet Indexer (Page-aware SQLite FTS5 + Scanned PDF OCR Check)
+# ==============================================================================
+
+def init_datasheets_db(db_path=None):
+    db_path = db_path or get_datasheets_db_path()
+    os.makedirs(os.path.dirname(db_path), exist_ok=True)
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS ds_meta (id INTEGER PRIMARY KEY AUTOINCREMENT, tag TEXT, filename TEXT, pages INTEGER, imported_at TEXT)"
+    )
+    conn.execute(
+        "CREATE VIRTUAL TABLE IF NOT EXISTS ds_fts USING fts5(tag, filename, page_num, content)"
+    )
+    conn.commit()
+    return conn
+
+
+def add_datasheet(filepath, tag=None, db_path=None):
+    exp_path = os.path.expanduser(filepath.strip())
+    if not os.path.isfile(exp_path):
+        raise FileNotFoundError(f"Datasheet file not found: {exp_path}")
+    ext = os.path.splitext(exp_path)[1].lower()
+    if ext == ".pdf":
+        if not shutil.which("pdftotext"):
+            raise RuntimeError("pdftotext (poppler-utils) is required to index PDF datasheets.")
+        proc = subprocess.run(["pdftotext", exp_path, "-"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=60)
+        if proc.returncode != 0:
+            raise RuntimeError(f"pdftotext failed on '{exp_path}'.")
+        raw_pages = proc.stdout.split("\f")
+        pages = [re.sub(r"\s+\n", "\n", p).strip() for p in raw_pages]
+        non_empty = [(idx + 1, p) for idx, p in enumerate(pages) if len(re.sub(r"\s+", "", p)) >= 10]
+        if not non_empty:
+            raise RuntimeError(
+                f"'{os.path.basename(exp_path)}' appears to be a scanned PDF with no text layer. "
+                "OCR (e.g. ocrmypdf or tesseract) is required before it can be indexed."
+            )
+    else:
+        with open(exp_path, "r", encoding="utf-8", errors="ignore") as f:
+            txt = f.read().strip()
+        if not txt:
+            raise RuntimeError(f"'{os.path.basename(exp_path)}' contains no readable text.")
+        non_empty = [(1, txt)]
+
+    fname = os.path.basename(exp_path)
+    ds_tag = re.sub(r"[^a-zA-Z0-9._-]", "-", (tag or os.path.splitext(fname)[0]).strip())
+    conn = init_datasheets_db(db_path)
+    conn.execute("DELETE FROM ds_meta WHERE tag = ? AND filename = ?", (ds_tag, fname))
+    conn.execute("DELETE FROM ds_fts WHERE tag = ? AND filename = ?", (ds_tag, fname))
+    for pnum, content in non_empty:
+        conn.execute(
+            "INSERT INTO ds_fts (tag, filename, page_num, content) VALUES (?, ?, ?, ?)",
+            (ds_tag, fname, str(pnum), content),
+        )
+    conn.execute(
+        "INSERT INTO ds_meta (tag, filename, pages, imported_at) VALUES (?, ?, ?, ?)",
+        (ds_tag, fname, len(non_empty), datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")),
+    )
+    conn.commit()
+    conn.close()
+    return f"Indexed '{fname}' under tag '{ds_tag}' ({len(non_empty)} text page(s))."
+
+
+def search_datasheets(query, limit=5, db_path=None):
+    db_path = db_path or get_datasheets_db_path()
+    if not os.path.isfile(db_path):
+        return "No datasheets indexed yet. Place PDFs in ~/Datasheets/ and run: revenant-bench datasheet add <file.pdf>"
+    q = query.strip()
+    if not q:
+        return "Usage: revenant-bench datasheet search <query>"
+    conn = init_datasheets_db(db_path)
+    tokens = re.findall(r"[A-Za-z0-9_]+", q)
+    fts_q = " ".join(f'"{t}"' for t in tokens) if tokens else ""
+    rows = []
+    try:
+        if fts_q:
+            rows = conn.execute(
+                "SELECT tag, filename, page_num, content FROM ds_fts WHERE ds_fts MATCH ? ORDER BY rank LIMIT ?",
+                (fts_q, limit),
+            ).fetchall()
+    except Exception:
+        rows = []
+    if not rows:
+        rows = conn.execute(
+            "SELECT tag, filename, page_num, content FROM ds_fts WHERE content LIKE ? LIMIT ?",
+            (f"%{q}%", limit),
+        ).fetchall()
+    conn.close()
+    if not rows:
+        return f"No matching datasheet pages found for '{q}'."
+    return "\n\n".join(
+        f"[{tag} | {fname} | page {pnum}]\n{content[:700]}" for tag, fname, pnum, content in rows
+    )
+
+
+def list_datasheets(db_path=None):
+    db_path = db_path or get_datasheets_db_path()
+    if not os.path.isfile(db_path):
+        return "No datasheets indexed yet."
+    conn = init_datasheets_db(db_path)
+    rows = conn.execute("SELECT tag, filename, pages, imported_at FROM ds_meta ORDER BY id DESC").fetchall()
+    conn.close()
+    if not rows:
+        return "No datasheets indexed yet."
+    return "\n".join(f"  - [{tag}] {fname} ({pages} pages, imported {ts})" for tag, fname, pages, ts in rows)
+
+
+def remove_datasheet(target, db_path=None):
+    db_path = db_path or get_datasheets_db_path()
+    if not os.path.isfile(db_path):
+        return "No datasheets indexed yet."
+    t = target.strip()
+    conn = init_datasheets_db(db_path)
+    cur = conn.execute("DELETE FROM ds_meta WHERE tag = ? OR filename = ?", (t, t))
+    conn.execute("DELETE FROM ds_fts WHERE tag = ? OR filename = ?", (t, t))
+    conn.commit()
+    conn.close()
+    return f"Removed '{t}' ({cur.rowcount} datasheet record(s))." if cur.rowcount else f"Datasheet '{t}' not found."
+
+
+# ==============================================================================
+# Local Markdown Bench Notes
+# ==============================================================================
+
+def cmd_note_add(text, tag="general", files=None):
+    notes_dir = get_notes_dir()
+    os.makedirs(notes_dir, exist_ok=True)
+    safe_tag = re.sub(r"[^a-zA-Z0-9._-]", "-", tag.strip() or "general")
+    now = datetime.datetime.now(datetime.timezone.utc)
+    fname = f"{now.strftime('%Y%m%d_%H%M%S')}_{safe_tag}.md"
+    fpath = os.path.join(notes_dir, fname)
+    lines = [
+        f"# Bench Note [{safe_tag}]",
+        f"- Date (UTC): {now.strftime('%Y-%m-%d %H:%M:%SZ')}",
+        f"- Project tag: {safe_tag}",
+    ]
+    if files:
+        lines.append(f"- Attachments: {', '.join(files)}")
+    lines.extend(["", text.strip(), ""])
+    with open(fpath, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+    return f"Saved bench note: {fpath}"
+
+
+def cmd_note_list(tag=None):
+    notes_dir = get_notes_dir()
+    if not os.path.isdir(notes_dir):
+        return "No bench notes recorded yet."
+    files = sorted(glob.glob(os.path.join(notes_dir, "*.md")), reverse=True)
+    if tag:
+        safe_tag = re.sub(r"[^a-zA-Z0-9._-]", "-", tag.strip())
+        files = [f for f in files if f"_{safe_tag}.md" in os.path.basename(f)]
+    if not files:
+        return "No bench notes found."
+    out = []
+    for f in files[:30]:
+        out.append(f"  - {os.path.basename(f)}")
+    return "\n".join(out)
+
+
+def cmd_note_search(query):
+    notes_dir = get_notes_dir()
+    if not os.path.isdir(notes_dir):
+        return "No bench notes recorded yet."
+    q = query.strip().lower()
+    hits = []
+    for f in sorted(glob.glob(os.path.join(notes_dir, "*.md")), reverse=True):
+        with open(f, "r", encoding="utf-8", errors="ignore") as fp:
+            txt = fp.read()
+        if q in txt.lower():
+            hits.append(f"--- {os.path.basename(f)} ---\n{txt.strip()}")
+    return "\n\n".join(hits) if hits else f"No bench notes matched '{query}'."
+
+
+def cmd_note_export(tag, out_path=None):
+    notes_dir = get_notes_dir()
+    safe_tag = re.sub(r"[^a-zA-Z0-9._-]", "-", tag.strip() or "general")
+    files = sorted(glob.glob(os.path.join(notes_dir, f"*_{safe_tag}.md")))
+    if not files:
+        raise ValueError(f"No bench notes found for project tag '{safe_tag}'.")
+    dest = out_path or os.path.join(notes_dir, f"export_{safe_tag}.md")
+    sections = [f"# Revenant Bench Notebook: {safe_tag}\n"]
+    for f in files:
+        with open(f, "r", encoding="utf-8", errors="ignore") as fp:
+            sections.append(fp.read().strip())
+    with open(dest, "w", encoding="utf-8") as out_f:
+        out_f.write("\n\n---\n\n".join(sections) + "\n")
+    return f"Exported {len(files)} note(s) to {dest}"
+
+
+# ==============================================================================
+# CLI Entrypoint
+# ==============================================================================
+
+def build_parser():
+    p = argparse.ArgumentParser(
+        prog="revenant-bench",
+        description="Revenant OS offline electronics calculators, serial/USB tools, component lookup, formulas, datasheets, and bench notes.",
+    )
+    sub = p.add_subparsers(dest="cmd")
+
+    p_res = sub.add_parser("resistor", help="4/5/6-band resistor colour code calculator (both directions)")
+    p_res.add_argument("args", nargs="+", help="Colour names OR resistance value (e.g. 4k7)")
+    p_res.add_argument("--bands", type=int, default=4, choices=[4, 5, 6], help="Band count when encoding value")
+
+    p_smd = sub.add_parser("smd", help="SMD resistor code decoder (3-digit, 4-digit, R-notation, EIA-96)")
+    p_smd.add_argument("code", help="SMD code (e.g. 103, 4702, 4R7, 01C)")
+
+    p_cap = sub.add_parser("cap", help="Expanded capacitor code calculator and reverse lookup")
+    p_cap.add_argument("tokens", nargs="+", help="Capacitor marking or value with --reverse")
+    p_cap.add_argument("--reverse", action="store_true", help="Convert value (e.g. 100nF) to marking code")
+
+    p_ohm = sub.add_parser("ohms", help="Ohm's law and power from any two of V, I, R, P")
+    p_ohm.add_argument("positional", nargs="*", help="Optional shorthand e.g. 12V 20mA")
+    p_ohm.add_argument("--v", help="Voltage")
+    p_ohm.add_argument("--i", help="Current")
+    p_ohm.add_argument("--r", help="Resistance")
+    p_ohm.add_argument("--p", help="Power")
+
+    p_div = sub.add_parser("divider", help="Voltage divider (unloaded/loaded) or E24 resistor pair finder")
+    p_div.add_argument("positional", nargs="*", help="Optional shorthand: <Vin> <R1> <R2> [Rload]")
+    p_div.add_argument("--vin", help="Input voltage")
+    p_div.add_argument("--r1", help="Top resistor")
+    p_div.add_argument("--r2", help="Bottom resistor")
+    p_div.add_argument("--rload", help="Optional load resistance")
+    p_div.add_argument("--vout", help="Target Vout to suggest standard E24 resistor pairs")
+
+    p_led = sub.add_parser("led", help="LED series resistor and power margin calculator")
+    p_led.add_argument("positional", nargs="*", help="Optional shorthand: <Vs> <Vf> <If> [count]")
+    p_led.add_argument("--vs", help="Supply voltage")
+    p_led.add_argument("--vf", help="Forward voltage per LED")
+    p_led.add_argument("--if", dest="if_curr", help="Target LED current (e.g. 15m)")
+    p_led.add_argument("--count", type=int, default=1, help="Number of LEDs in series")
+
+    p_sp = sub.add_parser("series-parallel", help="Series or parallel resistance/capacitance")
+    p_sp.add_argument("mode", choices=["series", "parallel"])
+    p_sp.add_argument("kind", choices=["r", "c"])
+    p_sp.add_argument("values", nargs="+")
+
+    p_tr = sub.add_parser("trace", help="IPC-2221 PCB trace width calculator")
+    p_tr.add_argument("current", help="Current (e.g. 2A)")
+    p_tr.add_argument("--temp-rise", type=float, default=10.0, help="Allowed temperature rise in C")
+    p_tr.add_argument("--oz", type=float, default=1.0, help="Copper weight in oz/ft^2")
+    p_tr.add_argument("--layer", choices=["external", "internal"], default="external")
+
+    p_db = sub.add_parser("db", help="Decibel, dBm, and dBW conversions")
+    p_db.add_argument("mode", choices=["power", "voltage", "dbm2w", "w2dbm", "dbw2w"])
+    p_db.add_argument("val1")
+    p_db.add_argument("val2", nargs="?")
+
+    p_fr = sub.add_parser("freq", help="Frequency, wavelength, period, and antenna lengths")
+    p_fr.add_argument("frequency", help="Frequency (e.g. 145M, 7.1M)")
+    p_fr.add_argument("--vf", type=float, default=0.95, help="Velocity factor (default 0.95)")
+
+    p_rx = sub.add_parser("reactance", help="Capacitive/inductive reactance and LC resonance")
+    p_rx.add_argument("--freq", help="Frequency")
+    p_rx.add_argument("--c", help="Capacitance")
+    p_rx.add_argument("--l", help="Inductance")
+
+    p_bat = sub.add_parser("battery", help="Battery runtime estimator with derating notes")
+    p_bat.add_argument("capacity", help="Capacity (e.g. 10Ah, 2500mAh)")
+    p_bat.add_argument("load", help="Load current (e.g. 500mA, 2A)")
+    p_bat.add_argument("--eff", type=float, default=0.85, help="Efficiency factor (default 0.85)")
+
+    p_ser = sub.add_parser("serial", help="Serial port inspection and monitor")
+    ser_sub = p_ser.add_subparsers(dest="ser_cmd")
+    ser_l = ser_sub.add_parser("list", help="List serial ports, VID:PID, chipset, and permissions")
+    ser_l.add_argument("--fix-group", action="store_true", help="Offer to add user to dialout group")
+    ser_m = ser_sub.add_parser("monitor", help="Open serial monitor (picocom/minicom)")
+    ser_m.add_argument("port")
+    ser_m.add_argument("--baud", type=int, default=115200)
+    ser_m.add_argument("--log", dest="logfile")
+
+    p_usb = sub.add_parser("usb", help="USB device inspection")
+    usb_sub = p_usb.add_subparsers(dest="usb_cmd")
+    usb_sub.add_parser("list", help="List USB devices with vendor, product, class, and speed")
+
+    p_part = sub.add_parser("part", help="Curated component lookup, pinouts, and pattern decode")
+    p_part.add_argument("query", nargs="+")
+
+    p_smdm = sub.add_parser("smdmark", help="SMD top-marking lookup with ambiguity warnings")
+    p_smdm.add_argument("code")
+
+    p_form = sub.add_parser("formulas", help="Searchable offline electronics formulas reference")
+    p_form.add_argument("query", nargs="*")
+    p_form.add_argument("--markdown", action="store_true")
+
+    p_ds = sub.add_parser("datasheet", help="Local PDF datasheet FTS5 indexer")
+    ds_sub = p_ds.add_subparsers(dest="ds_cmd")
+    ds_a = ds_sub.add_parser("add", help="Index a local PDF/TXT datasheet")
+    ds_a.add_argument("path")
+    ds_a.add_argument("--tag")
+    ds_s = ds_sub.add_parser("search", help="Search indexed datasheets")
+    ds_s.add_argument("query", nargs="+")
+    ds_sub.add_parser("list", help="List indexed datasheets")
+    ds_r = ds_sub.add_parser("remove", help="Remove an indexed datasheet")
+    ds_r.add_argument("target")
+
+    p_note = sub.add_parser("note", help="Local timestamped Markdown bench notes")
+    note_sub = p_note.add_subparsers(dest="note_cmd")
+    n_a = note_sub.add_parser("add", help="Add a bench note")
+    n_a.add_argument("text", nargs="+")
+    n_a.add_argument("--tag", default="general")
+    n_a.add_argument("--attach", nargs="*", default=[])
+    n_l = note_sub.add_parser("list", help="List bench notes")
+    n_l.add_argument("--tag")
+    n_s = note_sub.add_parser("search", help="Search bench notes")
+    n_s.add_argument("query", nargs="+")
+    n_e = note_sub.add_parser("export", help="Export project notes to a single Markdown file")
+    n_e.add_argument("tag")
+    n_e.add_argument("--out")
+
+    return p
+
+
+def main():
+    parser = build_parser()
+    try:
+        args = parser.parse_args()
+    except SystemExit as e:
+        return int(e.code) if isinstance(e.code, int) else 2
+
+    if not args.cmd:
+        parser.print_help()
+        return 0
+
+    try:
+        if args.cmd == "resistor":
+            print(calc_resistor(args.args, bands=args.bands))
+        elif args.cmd == "smd":
+            print(calc_smd(args.code))
+        elif args.cmd == "cap":
+            print(calc_cap(args.tokens, reverse=args.reverse))
+        elif args.cmd == "ohms":
+            kw = {"v": args.v, "i": args.i, "r": args.r, "p": args.p}
+            if args.positional:
+                kw.update(parse_ohms_shorthand(args.positional))
+            print(calc_ohms(**kw))
+        elif args.cmd == "divider":
+            pos = merge_unit_tokens(args.positional)
+            vin = args.vin or (pos[0] if len(pos) >= 1 else None)
+            r1 = args.r1 or (pos[1] if len(pos) >= 2 else None)
+            r2 = args.r2 or (pos[2] if len(pos) >= 3 else None)
+            rload = args.rload or (pos[3] if len(pos) >= 4 else None)
+            if not vin:
+                raise ValueError("Provide --vin or positional shorthand: divider <Vin> <R1> <R2> [Rload]")
+            print(calc_divider(vin, r1, r2, rload, args.vout))
+        elif args.cmd == "led":
+            pos = merge_unit_tokens(args.positional)
+            vs = args.vs or (pos[0] if len(pos) >= 1 else None)
+            vf = args.vf or (pos[1] if len(pos) >= 2 else None)
+            if_c = args.if_curr or (pos[2] if len(pos) >= 3 else None)
+            cnt = args.count if args.count != 1 else (int(pos[3]) if len(pos) >= 4 else 1)
+            if not (vs and vf and if_c):
+                raise ValueError("Provide --vs, --vf, --if or positional shorthand: led <Vs> <Vf> <If> [count]")
+            print(calc_led(vs, vf, if_c, count=cnt))
+        elif args.cmd == "series-parallel":
+            print(calc_series_parallel(args.mode, args.kind, args.values))
+        elif args.cmd == "trace":
+            print(calc_trace(args.current, temp_rise_c=args.temp_rise, oz=args.oz, layer=args.layer))
+        elif args.cmd == "db":
+            print(calc_db(args.mode, args.val1, args.val2))
+        elif args.cmd == "freq":
+            print(calc_freq(args.frequency, vf=args.vf))
+        elif args.cmd == "reactance":
+            print(calc_reactance(freq_raw=args.freq, cap_raw=args.c, ind_raw=args.l))
+        elif args.cmd == "battery":
+            print(calc_battery(args.capacity, args.load, eff=args.eff))
+        elif args.cmd == "serial":
+            if args.ser_cmd == "list" or not args.ser_cmd:
+                return cmd_serial_list(fix_group=getattr(args, "fix_group", False))
+            if args.ser_cmd == "monitor":
+                return cmd_serial_monitor(args.port, baud=args.baud, logfile=args.logfile)
+        elif args.cmd == "usb":
+            return cmd_usb_list()
+        elif args.cmd == "part":
+            return cmd_part_lookup(" ".join(args.query))
+        elif args.cmd == "smdmark":
+            return cmd_smdmark_lookup(args.code)
+        elif args.cmd == "formulas":
+            return cmd_formulas(" ".join(args.query), markdown=args.markdown)
+        elif args.cmd == "datasheet":
+            if args.ds_cmd == "add":
+                print(add_datasheet(args.path, tag=args.tag))
+            elif args.ds_cmd == "search":
+                print(search_datasheets(" ".join(args.query)))
+            elif args.ds_cmd == "list" or not args.ds_cmd:
+                print(list_datasheets())
+            elif args.ds_cmd == "remove":
+                print(remove_datasheet(args.target))
+        elif args.cmd == "note":
+            if args.note_cmd == "add":
+                print(cmd_note_add(" ".join(args.text), tag=args.tag, files=args.attach))
+            elif args.note_cmd == "list" or not args.note_cmd:
+                print(cmd_note_list(tag=getattr(args, "tag", None)))
+            elif args.note_cmd == "search":
+                print(cmd_note_search(" ".join(args.query)))
+            elif args.note_cmd == "export":
+                print(cmd_note_export(args.tag, out_path=args.out))
+        return 0
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
