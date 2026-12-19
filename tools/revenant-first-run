@@ -195,6 +195,10 @@ def apply_choices(state):
         subprocess.run(["xfconf-query", "-c", "xsettings", "-p", "/Xft/DPI", "-s", str(dpi), "--create", "-t", "int"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         subprocess.run(["xfconf-query", "-c", "xsettings", "-p", "/Net/ThemeName", "-s", theme, "--create", "-t", "string"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
+    handoff_bin = "/usr/local/bin/bugalugs-handoff-init" if os.path.exists("/usr/local/bin/bugalugs-handoff-init") else shutil.which("bugalugs-handoff-init")
+    if handoff_bin:
+        subprocess.run([handoff_bin, os.path.expanduser("~")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
 
 def run_terminal_wizard(state, start_step=0):
     """Keyboard-only terminal wizard fallback (no GUI required)."""

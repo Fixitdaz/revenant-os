@@ -1,0 +1,403 @@
+#!/usr/bin/env python3
+"""
+Revenant OS - Hardware Health Dashboard (revenant-health)
+Author: fixitdaztv
+Date: 2026-12-19
+
+One-screen hardware health dashboard readable in ten seconds.
+Reports deterministic readings and plain verdicts; never invents sensor
+values or health scores when telemetry is unavailable.
+"""
+
+import argparse
+import datetime
+import getpass
+import glob
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+SDR_USB_IDS = {
+    ("0bda", "2838"): "RTL-SDR (RTL2838)",
+    ("0bda", "2832"): "RTL-SDR (RTL2832)",
+    ("1d50", "6089"): "Great Scott Gadgets HackRF",
+    ("1d50", "60a1"): "Airspy SDR",
+    ("1df7", "2500"): "SDRplay RSP",
+}
+
+SERIAL_CHIPS = {
+    "0403": "FTDI",
+    "1a86": "WCH CH340/CH341",
+    "10c4": "Silicon Labs CP210x",
+    "067b": "Prolific PL2303",
+    "2341": "Arduino",
+    "303a": "Espressif ESP32",
+}
+
+
+def _read_text(path):
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            return f.read().strip()
+    except Exception:
+        return ""
+
+
+def _run_cmd(cmd, timeout=5):
+    try:
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=timeout)
+        return p.returncode, p.stdout.strip()
+    except Exception as e:
+        return 1, str(e)
+
+
+def collect_battery():
+    bats = sorted(glob.glob("/sys/class/power_supply/BAT*"))
+    ac_paths = sorted(glob.glob("/sys/class/power_supply/AC*") + glob.glob("/sys/class/power_supply/ADP*"))
+    ac_state = "unknown"
+    for ac in ac_paths:
+        onl = _read_text(os.path.join(ac, "online"))
+        if onl == "1":
+            ac_state = "AC connected"
+            break
+        if onl == "0":
+            ac_state = "On battery"
+
+    if not bats:
+        return f"Unavailable (no battery telemetry in /sys/class/power_supply; {ac_state})", []
+
+    lines = []
+    for b in bats:
+        name = os.path.basename(b)
+        cap = _read_text(os.path.join(b, "capacity")) or "?"
+        stat = _read_text(os.path.join(b, "status")) or "Unknown"
+        cyc = _read_text(os.path.join(b, "cycle_count"))
+        efull = _read_text(os.path.join(b, "energy_full")) or _read_text(os.path.join(b, "charge_full"))
+        edes = _read_text(os.path.join(b, "energy_full_design")) or _read_text(os.path.join(b, "charge_full_design"))
+        pnow = _read_text(os.path.join(b, "power_now")) or _read_text(os.path.join(b, "current_now"))
+        en_now = _read_text(os.path.join(b, "energy_now")) or _read_text(os.path.join(b, "charge_now"))
+
+        health_txt = "health unavailable"
+        if efull and edes and int(edes) > 0:
+            health_txt = f"health {int(efull) * 100 // int(edes)}%"
+        cyc_txt = f", cycles {cyc}" if cyc and cyc != "0" else ""
+        rate_txt = ""
+        est_txt = ""
+        if pnow and pnow.isdigit() and int(pnow) > 0:
+            watts = int(pnow) / 1e6
+            rate_txt = f", rate {watts:.1f}W"
+            if en_now and en_now.isdigit() and stat.lower() == "discharging":
+                hrs = int(en_now) / int(pnow)
+                est_txt = f", ~{hrs:.1f}h remaining"
+        lines.append(f"{name}: {cap}% ({stat}), {health_txt}{cyc_txt}{rate_txt}{est_txt}, {ac_state}")
+    return f"{lines[0]}", lines
+
+
+def collect_disk():
+    rc_df, df_out = _run_cmd(["df", "-h", "/"])
+    free_line = "Root disk free space unavailable"
+    if rc_df == 0:
+        parts = df_out.splitlines()
+        if len(parts) >= 2:
+            cols = parts[1].split()
+            if len(cols) >= 5:
+                free_line = f"/ free {cols[3]} of {cols[1]} ({cols[4]} used)"
+
+    if not shutil.which("smartctl"):
+        return f"{free_line}; SMART unavailable (install smartmontools via rescue/sysadmin pack)", [free_line, "SMART: unavailable (smartctl not installed)"]
+
+    rc_scan, scan_out = _run_cmd(["smartctl", "--scan"])
+    devs = [line.split()[0] for line in scan_out.splitlines() if line.strip() and not line.startswith("#")]
+    if not devs:
+        return f"{free_line}; SMART unavailable (no SMART block device readable)", [free_line, "SMART: unavailable"]
+
+    details = [free_line]
+    verdicts = []
+    for dev in devs[:3]:
+        rc_s, sout = _run_cmd(["smartctl", "-H", "-A", dev], timeout=6)
+        if rc_s not in (0, 4) and "SMART support" not in sout:
+            details.append(f"{dev}: SMART unavailable (run with sudo if permission denied)")
+            continue
+        passed = "PASSED" if "PASSED" in sout or "OK" in sout else ("FAILED" if "FAILED" in sout else "unknown")
+        temp_m = re.search(r"(?:Temperature_Celsius|Airflow_Temperature_Cel|Temperature:)\s+.*?(\d+)\s*(?:C|Celsius|\(|$)", sout, re.IGNORECASE | re.MULTILINE)
+        poh_m = re.search(r"Power_On_Hours.*?(\d+)\s*$", sout, re.MULTILINE)
+        realloc_m = re.search(r"Reallocated_Sector_Ct.*?(\d+)\s*$", sout, re.MULTILINE)
+        pend_m = re.search(r"Current_Pending_Sector.*?(\d+)\s*$", sout, re.MULTILINE)
+        temp_s = f"{temp_m.group(1)} C" if temp_m else "temp unavailable"
+        poh_s = f", {poh_m.group(1)}h" if poh_m else ""
+        r_cnt = realloc_m.group(1) if realloc_m else "?"
+        p_cnt = pend_m.group(1) if pend_m else "?"
+        line = f"{dev}: SMART {passed}, {temp_s}{poh_s}, reallocated={r_cnt}, pending={p_cnt}"
+        details.append(line)
+        verdicts.append(line)
+    verdict = f"{verdicts[0]}; {free_line}" if verdicts else f"{free_line}; SMART unavailable"
+    return verdict, details
+
+
+def collect_cpu_ram():
+    cpu_model = "Unknown CPU"
+    cores = 0
+    for line in _read_text("/proc/cpuinfo").splitlines():
+        if line.startswith("model name") and cpu_model == "Unknown CPU":
+            cpu_model = line.split(":", 1)[1].strip()
+        elif line.startswith("processor"):
+            cores += 1
+
+    temps = []
+    for tpath in sorted(glob.glob("/sys/class/thermal/thermal_zone*/temp")):
+        val = _read_text(tpath)
+        if val.isdigit():
+            temps.append(f"{int(val) / 1000.0:.1f} C")
+    temp_str = temps[0] if temps else "temp unavailable"
+
+    load_raw = _read_text("/proc/loadavg").split()
+    load_str = " ".join(load_raw[:3]) if len(load_raw) >= 3 else "unavailable"
+
+    mem = {}
+    for line in _read_text("/proc/meminfo").splitlines():
+        if ":" in line:
+            k, v = line.split(":", 1)
+            nums = v.strip().split()
+            if nums and nums[0].isdigit():
+                mem[k] = int(nums[0]) // 1024
+    total_mb = mem.get("MemTotal", 0)
+    avail_mb = mem.get("MemAvailable", mem.get("MemFree", 0))
+    used_mb = max(0, total_mb - avail_mb)
+    swap_tot = mem.get("SwapTotal", 0)
+    swap_free = mem.get("SwapFree", 0)
+    swap_used = max(0, swap_tot - swap_free)
+
+    _, ps_out = _run_cmd(["ps", "-eo", "comm,%mem,rss", "--sort=-rss"])
+    top_procs = ps_out.splitlines()[1:6] if ps_out else []
+
+    verdict = f"{used_mb}/{total_mb} MB RAM used, swap {swap_used}/{swap_tot} MB, {temp_str}, load {load_str}"
+    details = [
+        f"CPU  : {cpu_model} ({cores} cores)",
+        f"Temp : {temp_str} | Load: {load_str}",
+        f"RAM  : {used_mb} MB used / {avail_mb} MB available / {total_mb} MB total | Swap: {swap_used}/{swap_tot} MB",
+    ]
+    if top_procs:
+        details.append("Top RAM processes: " + "; ".join(" ".join(p.split()) for p in top_procs))
+    return verdict, details
+
+
+def collect_network():
+    rc_ip, ip_out = _run_cmd(["ip", "-brief", "addr"])
+    ifaces = ip_out.splitlines() if rc_ip == 0 and ip_out else ["ip tool unavailable"]
+    _, rt_out = _run_cmd(["ip", "route", "show", "default"])
+    dns = [l.split()[1] for l in _read_text("/etc/resolv.conf").splitlines() if l.startswith("nameserver") and len(l.split()) >= 2]
+
+    wifi_info = "no active Wi-Fi link"
+    if shutil.which("iw"):
+        for wdev in glob.glob("/sys/class/net/*/wireless"):
+            iface = os.path.basename(os.path.dirname(wdev))
+            rc_w, wout = _run_cmd(["iw", "dev", iface, "link"])
+            if rc_w == 0 and "Connected to" in wout:
+                sig = re.search(r"signal:\s*(-\d+\s*dBm)", wout)
+                freq = re.search(r"freq:\s*(\d+)", wout)
+                wifi_info = f"{iface}: {sig.group(1) if sig else '?'}, {freq.group(1) if freq else '?'} MHz"
+                break
+
+    online = False
+    if shutil.which("curl"):
+        rc_c, _ = _run_cmd(["curl", "-fsSIL", "--connect-timeout", "2", "--max-time", "3", "https://github.com"], timeout=4)
+        online = rc_c == 0
+    verdict = f"{'Online' if online else 'Offline'} | {wifi_info} | DNS: {', '.join(dns) or 'none'}"
+    details = [f"Connectivity : {'Online' if online else 'Offline'}", f"Wi-Fi        : {wifi_info}", f"Default route: {rt_out or 'none'}", f"DNS          : {', '.join(dns) or 'none'}"]
+    details.extend(f"  {line}" for line in ifaces)
+    return verdict, details
+
+
+def collect_usb_serial_sdr():
+    ports = sorted(glob.glob("/dev/ttyUSB*") + glob.glob("/dev/ttyACM*") + glob.glob("/dev/ttyS*"))
+    sdrs = []
+    usb_count = 0
+    for d in sorted(glob.glob("/sys/bus/usb/devices/*")):
+        vid = _read_text(os.path.join(d, "idVendor")).lower()
+        pid = _read_text(os.path.join(d, "idProduct")).lower()
+        if not vid or not pid:
+            continue
+        usb_count += 1
+        if (vid, pid) in SDR_USB_IDS:
+            sdrs.append(f"{SDR_USB_IDS[(vid, pid)]} ({vid}:{pid})")
+    verdict = f"{usb_count} USB device(s), {len(ports)} serial port(s), {len(sdrs)} SDR(s)"
+    details = [
+        f"USB devices : {usb_count}",
+        f"Serial ports: {', '.join(ports) if ports else 'none'}",
+        f"SDR devices : {', '.join(sdrs) if sdrs else 'none detected'}",
+    ]
+    return verdict, details
+
+
+def collect_services_ota():
+    svcs = {}
+    for svc in ("llama-server", "openviking", "ssh", "ufw"):
+        if shutil.which("systemctl"):
+            _, out = _run_cmd(["systemctl", "is-active", svc])
+            svcs[svc] = out or "unknown"
+        else:
+            svcs[svc] = "systemctl unavailable"
+    ch = _read_text("/etc/revenant/channel") or "stable (default)"
+    ver_raw = _read_text("/etc/revenant/version.json")
+    bld = "?"
+    if ver_raw:
+        m = re.search(r'"build"\s*:\s*"([^"]+)"', ver_raw)
+        if m:
+            bld = m.group(1)
+    ota_meta = _read_text("/var/backups/revenant-ota/latest/meta.txt") or "no OTA snapshot yet"
+    verdict = f"llama={svcs['llama-server']}, ssh={svcs['ssh']}, ufw={svcs['ufw']}, channel={ch} (build {bld})"
+    details = [
+        f"Services : llama-server={svcs['llama-server']}, openviking={svcs['openviking']}, ssh={svcs['ssh']}, ufw={svcs['ufw']}",
+        f"OTA      : channel={ch}, build={bld}, {ota_meta}",
+    ]
+    return verdict, details
+
+
+def gather_health_report():
+    bat_v, bat_d = collect_battery()
+    dsk_v, dsk_d = collect_disk()
+    cpu_v, cpu_d = collect_cpu_ram()
+    net_v, net_d = collect_network()
+    usb_v, usb_d = collect_usb_serial_sdr()
+    svc_v, svc_d = collect_services_ota()
+    return {
+        "timestamp_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%SZ"),
+        "verdicts": [
+            ("Battery", bat_v),
+            ("Disk", dsk_v),
+            ("CPU & RAM", cpu_v),
+            ("Network", net_v),
+            ("USB/Serial/SDR", usb_v),
+            ("Services & OTA", svc_v),
+        ],
+        "sections": [
+            ("Battery & Power", bat_d or [bat_v]),
+            ("Disk & SMART", dsk_d),
+            ("CPU & Memory", cpu_d),
+            ("Network", net_d),
+            ("USB, Serial & SDR", usb_d),
+            ("Services & OTA", svc_d),
+        ],
+    }
+
+
+def sanitize_text(text):
+    """Strip current username, home directory, and IP addresses."""
+    user = getpass.getuser()
+    home = os.path.expanduser("~")
+    if home and home != "/":
+        text = text.replace(home, "<HOME>")
+    if user and len(user) >= 2:
+        text = re.sub(rf"\b{re.escape(user)}\b", "<USER>", text)
+    text = re.sub(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d{1,2})?\b", "<IP>", text)
+    text = re.sub(r"\b(?:[0-9a-fA-F]{1,4}:){2,7}[0-9a-fA-F]{0,4}(?:/\d{1,3})?\b", "<IPv6>", text)
+    return text
+
+
+def format_report(data, markdown=False, sanitize=True):
+    lines = []
+    if markdown:
+        lines.append(f"# Revenant OS Hardware Health Report ({data['timestamp_utc']})")
+        lines.append("")
+        lines.append("## 10-Second Summary")
+        for label, v in data["verdicts"]:
+            lines.append(f"- **{label}**: {v}")
+        for title, items in data["sections"]:
+            lines.extend(["", f"## {title}"])
+            for it in items:
+                lines.append(f"- {it}")
+    else:
+        lines.append(f"=== Revenant OS Hardware Health ({data['timestamp_utc']}) ===")
+        lines.append("-- 10-Second Verdicts --")
+        for label, v in data["verdicts"]:
+            lines.append(f"  {label:<15}: {v}")
+        for title, items in data["sections"]:
+            lines.append(f"\n-- {title} --")
+            for it in items:
+                lines.append(f"  {it}")
+    out = "\n".join(lines) + "\n"
+    return sanitize_text(out) if sanitize else out
+
+
+def launch_gtk_ui():
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+
+    win = Gtk.Window(title="Revenant Hardware Health")
+    win.set_default_size(760, 540)
+    vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    vbox.set_border_width(12)
+    win.add(vbox)
+
+    sw = Gtk.ScrolledWindow()
+    tv = Gtk.TextView()
+    tv.set_editable(False)
+    tv.set_monospace(True)
+    sw.add(tv)
+    vbox.pack_start(sw, True, True, 0)
+
+    def refresh(_btn=None):
+        txt = format_report(gather_health_report(), markdown=False, sanitize=False)
+        tv.get_buffer().set_text(txt)
+
+    def export_sanitised(_btn):
+        out_path = os.path.expanduser("~/revenant_health_report.md")
+        txt = format_report(gather_health_report(), markdown=True, sanitize=True)
+        with open(out_path, "w", encoding="utf-8") as f:
+            f.write(txt)
+        dlg = Gtk.MessageDialog(transient_for=win, flags=0, message_type=Gtk.MessageType.INFO, buttons=Gtk.ButtonsType.OK, text=f"Saved sanitised report to {out_path}")
+        dlg.run()
+        dlg.destroy()
+
+    hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    b_ref = Gtk.Button(label="Refresh")
+    b_exp = Gtk.Button(label="Export Sanitised Report")
+    b_cls = Gtk.Button(label="Close")
+    b_ref.connect("clicked", refresh)
+    b_exp.connect("clicked", export_sanitised)
+    b_cls.connect("clicked", Gtk.main_quit)
+    hbox.pack_start(b_ref, False, False, 0)
+    hbox.pack_start(b_exp, False, False, 0)
+    hbox.pack_end(b_cls, False, False, 0)
+    vbox.pack_end(hbox, False, False, 0)
+
+    refresh()
+    win.connect("destroy", Gtk.main_quit)
+    win.show_all()
+    Gtk.main()
+
+
+def main():
+    p = argparse.ArgumentParser(prog="revenant-health", description="Revenant OS Hardware Health Dashboard")
+    p.add_argument("--cli", action="store_true", help="Print health dashboard in terminal")
+    p.add_argument("--export", metavar="PATH", help="Export health report to file (sanitised by default)")
+    p.add_argument("--markdown", action="store_true", help="Format exported report as Markdown")
+    p.add_argument("--include-private", action="store_true", help="Include usernames, home paths, and IP addresses in export")
+    args = p.parse_args()
+
+    if args.export:
+        data = gather_health_report()
+        txt = format_report(data, markdown=args.markdown or args.export.endswith(".md"), sanitize=not args.include_private)
+        os.makedirs(os.path.dirname(os.path.abspath(args.export)), exist_ok=True)
+        with open(args.export, "w", encoding="utf-8") as f:
+            f.write(txt)
+        mode_lbl = "unsanitised (--include-private)" if args.include_private else "sanitised (usernames/homes/IPs stripped)"
+        print(f"[+] Exported {mode_lbl} health report to {args.export}")
+        return 0
+
+    if not args.cli and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        try:
+            launch_gtk_ui()
+            return 0
+        except Exception:
+            pass
+
+    print(format_report(gather_health_report(), markdown=False, sanitize=False), end="")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# Revenant OS - Bugalugs Handoff Folders Initializer
+# Author: fixitdaztv
+# Date: 2026-12-19
+#
+# Creates ~/Bugalugs-Outbox and ~/Bugalugs-Inbox with plain READMEs and
+# desktop shortcuts. Idempotent. No automatic transfer, no sync daemon.
+# ==============================================================================
+set -euo pipefail
+
+TARGET_HOME="${1:-$HOME}"
+if [ ! -d "$TARGET_HOME" ]; then
+  exit 0
+fi
+
+OUTBOX="${TARGET_HOME}/Bugalugs-Outbox"
+INBOX="${TARGET_HOME}/Bugalugs-Inbox"
+DESK="${TARGET_HOME}/Desktop"
+
+mkdir -p "$OUTBOX" "$INBOX"
+
+if [ ! -f "$OUTBOX/README.txt" ]; then
+  cat << 'EOF' > "$OUTBOX/README.txt"
+Bugalugs Outbox (Manual Handoff Only)
+=====================================
+
+Drop logs, photos, or documents here when you want to share them with
+Bugalugs Online (Muse).
+
+To attach a file:
+1. Open Bugalugs Online with Super+B (or run 'bugalugs').
+2. Attach the file from this folder directly in the Muse chat.
+
+Privacy notice:
+Files placed here are NOT sent anywhere automatically. Nothing leaves your
+Toughbook unless you attach it yourself.
+EOF
+fi
+
+if [ ! -f "$INBOX/README.txt" ]; then
+  cat << 'EOF' > "$INBOX/README.txt"
+Bugalugs Inbox
+==============
+
+Save files, notes, or scripts that Bugalugs gives you here so they are
+easy to find later.
+EOF
+fi
+
+if [ -d "$DESK" ] || [ "$TARGET_HOME" = "/etc/skel" ]; then
+  mkdir -p "$DESK"
+  cat << 'EOF' > "$DESK/Bugalugs_Outbox.desktop"
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Bugalugs Outbox
+Comment=Open manual handoff folder for files you want to attach in Bugalugs Online
+Exec=xdg-open ~/Bugalugs-Outbox
+Icon=folder
+Terminal=false
+Categories=Utility;
+EOF
+  cat << 'EOF' > "$DESK/Bugalugs_Inbox.desktop"
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Bugalugs Inbox
+Comment=Open folder for files saved from Bugalugs Online
+Exec=xdg-open ~/Bugalugs-Inbox
+Icon=folder
+Terminal=false
+Categories=Utility;
+EOF
+  chmod +x "$DESK/Bugalugs_Outbox.desktop" "$DESK/Bugalugs_Inbox.desktop" 2>/dev/null || true
+fi

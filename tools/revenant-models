@@ -1,0 +1,312 @@
+#!/usr/bin/env python3
+"""
+Revenant OS - Local Model Manager (revenant-models)
+Author: fixitdaztv
+Date: 2026-12-19
+
+Manages local GGUF models in /opt/models/, runs tok/s benchmarks against
+llama-server, enforces Phase 1 RAM rules (< 6 GB -> 1.5B, >= 6 GB -> 3B),
+syncs preference with the first-run wizard, verifies SHA-256 on downloads,
+and protects against accidental deletion of the only working local model.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+
+CATALOG = {
+    "1.5b": {
+        "filename": "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf",
+        "url": "https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF/resolve/main/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf",
+        "dl_gb": 1.04,
+        "ram_gb": 1.6,
+        "min_ram_mb": 2048,
+        "ctx": 4096,
+    },
+    "3b": {
+        "filename": "qwen2.5-coder-3b-instruct-q4_k_m.gguf",
+        "url": "https://huggingface.co/Qwen/Qwen2.5-Coder-3B-Instruct-GGUF/resolve/main/qwen2.5-coder-3b-instruct-q4_k_m.gguf",
+        "dl_gb": 2.10,
+        "ram_gb": 3.0,
+        "min_ram_mb": 6144,
+        "ctx": 4096,
+    },
+}
+
+
+def get_models_dir():
+    return os.environ.get("REVENANT_MODELS_DIR") or "/opt/models"
+
+
+def get_pref_path():
+    return os.environ.get("REVENANT_MODEL_PREF") or "/etc/revenant/model_preference"
+
+
+def get_bench_path():
+    return os.environ.get("REVENANT_BENCHMARKS_FILE") or os.path.expanduser("~/.revenant/model_benchmarks.json")
+
+
+def get_wizard_state_path():
+    return os.environ.get("REVENANT_WIZARD_STATE") or os.path.join(
+        os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "revenant", "first-run.json"
+    )
+
+
+def detect_ram_mb():
+    sim = os.environ.get("REVENANT_SIMULATE_RAM_MB")
+    if sim and sim.isdigit():
+        return int(sim)
+    try:
+        for line in open("/proc/meminfo", "r", encoding="utf-8"):
+            if line.startswith("MemTotal:"):
+                return int(line.split()[1]) // 1024
+    except Exception:
+        pass
+    return 4096
+
+
+def load_benchmarks():
+    p = get_bench_path()
+    if os.path.isfile(p):
+        try:
+            return json.load(open(p, "r", encoding="utf-8"))
+        except Exception:
+            pass
+    return {}
+
+
+def save_benchmarks(data):
+    p = get_bench_path()
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+        f.write("\n")
+
+
+def read_pref():
+    p = get_pref_path()
+    if os.path.isfile(p):
+        return open(p, "r", encoding="utf-8").read().strip()
+    return "1.5b"
+
+
+def write_pref(choice):
+    p = get_pref_path()
+    try:
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(choice + "\n")
+    except PermissionError:
+        pass
+    wpath = get_wizard_state_path()
+    try:
+        st = {}
+        if os.path.isfile(wpath):
+            st = json.load(open(wpath, "r", encoding="utf-8"))
+        st["model_choice"] = choice
+        os.makedirs(os.path.dirname(wpath), exist_ok=True)
+        with open(wpath, "w", encoding="utf-8") as f:
+            json.dump(st, f, indent=2)
+            f.write("\n")
+    except Exception:
+        pass
+
+
+def cmd_list():
+    mdir = get_models_dir()
+    pref = read_pref()
+    ram_mb = detect_ram_mb()
+    benches = load_benchmarks()
+    files = sorted(f for f in os.listdir(mdir) if f.endswith(".gguf")) if os.path.isdir(mdir) else []
+    print(f"Revenant Local Models ({mdir}) | RAM: ~{ram_mb} MB | Saved preference: {pref}")
+    if not files:
+        print("  No .gguf models installed.")
+        return 0
+    print(f"  {'MODEL':<44} {'SIZE':>7} {'EST RAM':>8} {'CTX':>5} {'TOK/S':>7} ACTIVE")
+    print("  " + "-" * 80)
+    for fname in files:
+        fpath = os.path.join(mdir, fname)
+        sz_gb = os.path.getsize(fpath) / (1024 ** 3)
+        est_ram = "1.6 GB" if "1.5b" in fname.lower() else ("3.0 GB" if "3b" in fname.lower() else f"~{sz_gb*1.4:.1f} GB")
+        tok_s = f"{benches[fname]['tok_s']:.1f}" if fname in benches else "-"
+        is_act = "*" if ((pref == "3b" and "3b" in fname.lower()) or (pref == "1.5b" and "1.5b" in fname.lower()) or pref == fname) else ""
+        print(f"  {fname:<44} {sz_gb:6.2f}G {est_ram:>8} {4096:>5} {tok_s:>7} {is_act}")
+    return 0
+
+
+def cmd_benchmark():
+    url = os.environ.get("REVENANT_LLAMA_URL", "http://127.0.0.1:8080/v1/chat/completions")
+    payload = json.dumps({
+        "model": "default",
+        "messages": [{"role": "user", "content": "Reply with one short sentence explaining Ohm's law."}],
+        "max_tokens": 48,
+        "temperature": 0.1,
+    }).encode("utf-8")
+    req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+    t0 = time.monotonic()
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except Exception as e:
+        print(f"Benchmark unavailable: llama-server is not responding at {url} ({e}).")
+        return 1
+    dt = max(0.01, time.monotonic() - t0)
+    usage = data.get("usage", {})
+    comp_tokens = int(usage.get("completion_tokens") or 0)
+    if comp_tokens <= 0:
+        text = data.get("choices", [{}])[0].get("message", {}).get("content", "")
+        comp_tokens = max(1, len(text.split()))
+    tok_s = comp_tokens / dt
+
+    rss_mb = None
+    try:
+        out = subprocess.check_output(["ps", "-C", "llama-server", "-o", "rss="], text=True).strip()
+        if out:
+            rss_mb = int(out.splitlines()[0]) // 1024
+    except Exception:
+        pass
+
+    pref = read_pref()
+    key = CATALOG.get(pref, {}).get("filename", pref)
+    benches = load_benchmarks()
+    benches[key] = {"tok_s": round(tok_s, 2), "rss_mb": rss_mb, "elapsed_s": round(dt, 2)}
+    save_benchmarks(benches)
+    rss_str = f", llama-server RSS: {rss_mb} MB" if rss_mb is not None else ""
+    print(f"Benchmark [{key}]: {comp_tokens} tokens in {dt:.2f}s = {tok_s:.2f} tok/s{rss_str}")
+    return 0
+
+
+def cmd_use(target, force=False):
+    t_low = target.strip().lower()
+    choice = "3b" if t_low in ("3b", "qwen-3b") else ("1.5b" if t_low in ("1.5b", "qwen-1.5b") else target.strip())
+    ram_mb = detect_ram_mb()
+    if choice == "3b" and ram_mb < 6144 and not force:
+        print(f"WARNING: Detected ~{ram_mb} MB RAM (< 6144 MB). Qwen2.5-Coder-3B needs ~3.0 GB and will swap heavily on 4 GB Toughbooks.")
+        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            print("Refusing 3B switch under 6 GB RAM without --force.", file=sys.stderr)
+            return 1
+        ans = input("Type YES to force 3B anyway (anything else keeps 1.5B): ").strip()
+        if ans != "YES":
+            print("Cancelled. Keeping 1.5B.")
+            return 1
+
+    write_pref(choice)
+    print(f"[+] Saved local model preference '{choice}' (synced with wizard preference).")
+    if os.geteuid() == 0 and shutil.which("systemctl"):
+        subprocess.run(["systemctl", "restart", "llama-server.service"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return 0
+
+
+def cmd_download(choice, yes=False, expected_sha256=None, source_url=None):
+    key = choice.lower()
+    if key not in CATALOG:
+        print(f"Error: unknown catalog model '{choice}'. Choose 1.5b or 3b.", file=sys.stderr)
+        return 1
+    spec = CATALOG[key]
+    ram_mb = detect_ram_mb()
+    if ram_mb < spec["min_ram_mb"]:
+        print(f"WARNING: Detected ~{ram_mb} MB RAM; {key.upper()} recommends >= {spec['min_ram_mb']} MB RAM.")
+
+    print(f"Model        : {spec['filename']}")
+    print(f"Download size: ~{spec['dl_gb']:.2f} GB | Est. RAM: ~{spec['ram_gb']:.1f} GB")
+    if not yes:
+        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            print("Refusing silent download without --yes.", file=sys.stderr)
+            return 1
+        if input(f"Download {spec['filename']}? [y/N] ").strip().lower() not in ("y", "yes"):
+            print("Cancelled.")
+            return 1
+
+    mdir = get_models_dir()
+    os.makedirs(mdir, exist_ok=True)
+    dest = os.path.join(mdir, spec["filename"])
+    part_path = dest + ".part"
+    url = source_url or spec["url"]
+
+    if shutil.which("curl"):
+        rc = subprocess.call(["curl", "-fL", "-C", "-", "--progress-bar", "-o", part_path, url])
+        if rc != 0:
+            print("Download failed.", file=sys.stderr)
+            return rc
+    else:
+        with urllib.request.urlopen(url, timeout=60) as resp, open(part_path, "wb") as out_f:
+            shutil.copyfileobj(resp, out_f)
+
+    if expected_sha256:
+        h = hashlib.sha256()
+        with open(part_path, "rb") as f:
+            while True:
+                c = f.read(65536)
+                if not c:
+                    break
+                h.update(c)
+        actual = h.hexdigest().lower()
+        if actual != expected_sha256.lower():
+            os.remove(part_path)
+            print(f"Refusing downloaded model: SHA-256 mismatch (expected {expected_sha256}, got {actual}).", file=sys.stderr)
+            return 1
+
+    os.replace(part_path, dest)
+    print(f"[+] Downloaded and saved {dest}")
+    return 0
+
+
+def cmd_delete(filename):
+    mdir = get_models_dir()
+    target = os.path.join(mdir, os.path.basename(filename))
+    if not os.path.isfile(target):
+        print(f"Error: model not found: {target}", file=sys.stderr)
+        return 1
+    all_models = [f for f in os.listdir(mdir) if f.endswith(".gguf")]
+    if len(all_models) <= 1:
+        print(f"WARNING: '{os.path.basename(target)}' is your ONLY working local model! Deleting it will leave local offline AI unavailable.")
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        print("Refusing non-interactive model deletion.", file=sys.stderr)
+        return 1
+    ans = input(f"Type exact filename '{os.path.basename(target)}' to confirm delete: ").strip()
+    if ans != os.path.basename(target):
+        print("Confirmation mismatch. Model was NOT deleted.")
+        return 1
+    os.remove(target)
+    print(f"[+] Deleted {target}")
+    return 0
+
+
+def main():
+    p = argparse.ArgumentParser(prog="revenant-models", description="Manage local GGUF models for Revenant OS.")
+    sub = p.add_subparsers(dest="cmd")
+    sub.add_parser("list", help="List installed local models, sizes, RAM, and tok/s")
+    sub.add_parser("benchmark", help="Run fixed prompt benchmark against llama-server")
+    pu = sub.add_parser("use", help="Select active model preference (1.5b or 3b)")
+    pu.add_argument("choice")
+    pu.add_argument("--force", action="store_true")
+    pd = sub.add_parser("download", help="Download optional model with confirmation & checksum")
+    pd.add_argument("choice", choices=["1.5b", "3b"])
+    pd.add_argument("-y", "--yes", action="store_true")
+    pd.add_argument("--sha256")
+    pd.add_argument("--source-url")
+    pdel = sub.add_parser("delete", help="Delete an installed model after confirmation")
+    pdel.add_argument("filename")
+    args = p.parse_args()
+
+    if not args.cmd or args.cmd == "list":
+        return cmd_list()
+    if args.cmd == "benchmark":
+        return cmd_benchmark()
+    if args.cmd == "use":
+        return cmd_use(args.choice, force=args.force)
+    if args.cmd == "download":
+        return cmd_download(args.choice, yes=args.yes, expected_sha256=args.sha256, source_url=args.source_url)
+    if args.cmd == "delete":
+        return cmd_delete(args.filename)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

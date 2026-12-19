@@ -12,6 +12,7 @@ Revenant OS uses a **Core plus Optional Packs** model. You get a lean, fast base
 | `mechanic` | Mechanic | ~8 MB | ~22 MB | `can-utils`, `sqlite3`, `poppler-utils`, `automotive-obd2` skill, `/mechanic` persona |
 | `electronics` | Electronics | ~22 MB | ~65 MB | `avrdude`, `esptool`, `minicom`, `picocom`, `sigrok-cli`, `pulseview`, `usbutils`, `electronics-repair` skill, `/electronics` persona |
 | `sysadmin` | Sysadmin | ~14 MB | ~42 MB | `smartmontools`, `tcpdump`, `nmap`, `testdisk`, `gddrescue`, recovery/networking skills, `/sysadmin` persona |
+| `security` | Security | ~18 MB | ~45 MB | `keepassxc`, `cryptsetup` local password vault and LUKS encryption tools |
 
 ---
 

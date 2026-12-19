@@ -136,7 +136,7 @@ StartLimitBurst=0
 [Service]
 Type=simple
 Environment=LD_LIBRARY_PATH=/opt/llama.cpp
-ExecStart=/bin/bash -c 'MODEL=/opt/models/qwen2.5-coder-3b-instruct-q4_k_m.gguf; [ -f "$MODEL" ] || MODEL=/opt/models/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf; exec /opt/llama.cpp/llama-server --model "$MODEL" --alias qwen2.5-coder-3b-instruct --alias qwen2.5-coder-1.5b-instruct --alias default --host 127.0.0.1 --port 8080 --ctx-size 4096 --threads 2 -np 1 -sps 0 --repeat-penalty 1.20 --repeat-last-n 128 --presence-penalty 0.1 --n-gpu-layers 0'
+ExecStart=/bin/bash -c 'PREF=$(cat /etc/revenant/model_preference 2>/dev/null | tr -d "[:space:]"); if [ "$PREF" = "1.5b" ] && [ -f /opt/models/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf ]; then MODEL=/opt/models/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf; elif [ -f /opt/models/qwen2.5-coder-3b-instruct-q4_k_m.gguf ]; then MODEL=/opt/models/qwen2.5-coder-3b-instruct-q4_k_m.gguf; else MODEL=/opt/models/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf; fi; exec /opt/llama.cpp/llama-server --model "$MODEL" --alias qwen2.5-coder-3b-instruct --alias qwen2.5-coder-1.5b-instruct --alias default --host 127.0.0.1 --port 8080 --ctx-size 4096 --threads 2 -np 1 -sps 0 --repeat-penalty 1.20 --repeat-last-n 128 --presence-penalty 0.1 --n-gpu-layers 0'
 Restart=always
 RestartSec=5
 User=root
@@ -1895,7 +1895,8 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
         '/charm', '/charm config', '/charm fetch',
         '/solar', '/grid', '/dist', '/band', '/call', '/qso', '/qso list', '/rig',
         '/cloud', '/cloud start', '/cloud stop', '/cloud free', '/cloud models', '/cloud model', '/cloud config', '/local',
-        '/bugalugs', '/bugalugs status',
+        '/bugalugs', '/bugalugs status', '/bugalugs outbox',
+        '/health', '/security', '/security leaves', '/models', '/models list', '/models benchmark',
         '/packs', '/packs list', '/packs status', '/wizard',
         '/bench', '/bench status', '/bench help', '/ohms', '/resistor', '/smd', '/cap', '/divider', '/led', '/trace',
         '/serial', '/usb', '/part', '/chip', '/component', '/pinout', '/smdmark',
@@ -2587,10 +2588,39 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             history = [{"role": "system", "content": PERSONAS[current_mode]["prompt"]}]
             print(f"{GREEN}[✓] Conversation context reset.{RESET}\n")
             continue
-        elif cmd_lower in ('/sysinfo', '/hw'):
-            print(f"\n{CYAN}{BOLD}Toughbook Hardware & Serial Diagnostics:{RESET}")
-            print(run_hardware_sweep())
-            print()
+        elif cmd_lower in ('/sysinfo', '/hw', '/health'):
+            health_bin = "/usr/local/bin/revenant-health" if os.path.exists("/usr/local/bin/revenant-health") else shutil.which("revenant-health")
+            if health_bin:
+                res = subprocess.run([health_bin, "--cli"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=15)
+                print(f"\n{CYAN}{res.stdout.strip()}{RESET}\n")
+            else:
+                print(f"\n{CYAN}{BOLD}Toughbook Hardware & Serial Diagnostics:{RESET}")
+                print(run_hardware_sweep())
+                print()
+            continue
+        elif cmd_lower == '/security' or cmd_lower.startswith('/security '):
+            sec_bin = "/usr/local/bin/revenant-security" if os.path.exists("/usr/local/bin/revenant-security") else shutil.which("revenant-security")
+            if not sec_bin:
+                print(f"\n{YELLOW}[!] /usr/local/bin/revenant-security is not installed yet. Run 'sudo revenant-update' to install it.{RESET}\n")
+                continue
+            sub_args = shlex.split(user_input[9:].strip()) if user_input[9:].strip() else ["--cli"]
+            if sub_args and sub_args[0] == "wipe":
+                subprocess.run([sec_bin, *sub_args])
+            else:
+                res = subprocess.run([sec_bin, *sub_args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=15)
+                print(f"\n{CYAN}{res.stdout.strip()}{RESET}\n")
+            continue
+        elif cmd_lower == '/models' or cmd_lower.startswith('/models '):
+            mod_bin = "/usr/local/bin/revenant-models" if os.path.exists("/usr/local/bin/revenant-models") else shutil.which("revenant-models")
+            if not mod_bin:
+                print(f"\n{YELLOW}[!] /usr/local/bin/revenant-models is not installed yet. Run 'sudo revenant-update' to install it.{RESET}\n")
+                continue
+            sub_args = shlex.split(user_input[7:].strip()) if user_input[7:].strip() else ["list"]
+            if sub_args[0] in ("use", "download", "delete"):
+                subprocess.run([mod_bin, *sub_args])
+            else:
+                res = subprocess.run([mod_bin, *sub_args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=35)
+                print(f"\n{CYAN}{res.stdout.strip()}{RESET}\n")
             continue
         elif cmd_lower == '/diag':
             sweep = run_hardware_sweep()
@@ -2600,6 +2630,32 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
         elif cmd_lower == '/bugalugs' or cmd_lower.startswith('/bugalugs '):
             sub = user_input[9:].strip().lower()
             bugalugs_bin = "/usr/local/bin/bugalugs" if os.path.exists("/usr/local/bin/bugalugs") else shutil.which("bugalugs")
+            if sub == 'outbox':
+                outbox_dir = os.path.expanduser("~/Bugalugs-Outbox")
+                init_bin = "/usr/local/bin/bugalugs-handoff-init" if os.path.exists("/usr/local/bin/bugalugs-handoff-init") else shutil.which("bugalugs-handoff-init")
+                if not os.path.isdir(outbox_dir) and init_bin:
+                    subprocess.run([init_bin, os.path.expanduser("~")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                print(f"\n{CYAN}{BOLD}Bugalugs Outbox ({outbox_dir}):{RESET}")
+                if os.path.isdir(outbox_dir):
+                    items = [f for f in sorted(os.listdir(outbox_dir)) if f != "README.txt"]
+                    if not items:
+                        print(f"  {DIM}(empty - drop logs, photos, or docs here and attach in Muse via Super+B){RESET}")
+                    else:
+                        for fn in items:
+                            fp = os.path.join(outbox_dir, fn)
+                            try:
+                                st = os.stat(fp)
+                                ts = time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime))
+                                print(f"  - {fn:<34} {st.st_size:>10} bytes  ({ts})")
+                            except Exception:
+                                print(f"  - {fn}")
+                    print(f"  {DIM}Files are never sent automatically.{RESET}")
+                    if (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")) and shutil.which("xdg-open"):
+                        subprocess.Popen(["xdg-open", outbox_dir], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                else:
+                    print(f"  {YELLOW}Outbox folder not found.{RESET}")
+                print()
+                continue
             if sub == 'status':
                 if bugalugs_bin:
                     try:
@@ -2692,13 +2748,15 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             print(f"  {BOLD}/cloud models{RESET}       List all available models registered in OmniRoute")
             print(f"  {BOLD}/cloud model <id>{RESET}   Switch active OmniRoute model (e.g. auto, opencode/qwen...)")
             print(f"  {BOLD}/local{RESET}           Switch to Offline Local 3B Model (shuts down OmniRoute)")
-            print(f"  {BOLD}/bugalugs [status]{RESET} Open Bugalugs Online (Muse) window or check status")
+            print(f"  {BOLD}/bugalugs [status|outbox]{RESET} Open Bugalugs Online (Muse), check status, or open outbox")
+            print(f"  {BOLD}/security [leaves|wipe]{RESET} Security & privacy dashboard / what leaves this machine")
+            print(f"  {BOLD}/models [list|benchmark|use]{RESET} Local GGUF model manager & tok/s benchmark")
             print(f"  {BOLD}/packs [cmd]{RESET}      Manage optional role packs (list, info, status, install)")
             print(f"  {BOLD}/wizard{RESET}           Rerun the Revenant First-Run Setup Wizard")
             print(f"  {BOLD}/bench [status|help]{RESET} Enter interactive Bench Mode (bench>) or check status")
             print(f"  {BOLD}/ohms | /resistor | /smd | /cap | /divider | /led | /trace{RESET} Deterministic electronics calculators")
             print(f"  {BOLD}/serial | /usb | /part | /smdmark | /formulas | /datasheet | /note{RESET} Serial/USB, component DB, datasheets & notes")
-            print(f"  {BOLD}/hw | /diag{RESET}       Hardware/serial sweep (/diag sends sweep to agent)")
+            print(f"  {BOLD}/hw | /health | /diag{RESET} Hardware health dashboard (/diag sends sweep to agent)")
             print(f"  {BOLD}/skills | /skill <n>{RESET} List or load offline field skill packs")
             print(f"  {BOLD}/dtc <code [make]>{RESET} Offline 28,220+ OBD-II / OEM fault code lookup")
             print(f"  {BOLD}/vin <VIN>{RESET}         Decode VIN via free NHTSA vPIC API")
@@ -3061,6 +3119,22 @@ fi
 if [ -f "$SCRIPT_DIR/tools/revenant-bench" ]; then
   cp -f "$SCRIPT_DIR/tools/revenant-bench" "$PATCH_ROOT/usr/local/bin/revenant-bench"
   chmod +x "$PATCH_ROOT/usr/local/bin/revenant-bench"
+fi
+for p3a_tool in revenant-health revenant-security revenant-models bugalugs-handoff-init; do
+  if [ -f "$SCRIPT_DIR/tools/$p3a_tool" ]; then
+    cp -f "$SCRIPT_DIR/tools/$p3a_tool" "$PATCH_ROOT/usr/local/bin/$p3a_tool"
+    chmod +x "$PATCH_ROOT/usr/local/bin/$p3a_tool"
+  fi
+done
+for p3a_desk in revenant-health.desktop revenant-security.desktop; do
+  if [ -f "$SCRIPT_DIR/tools/$p3a_desk" ]; then
+    cp -f "$SCRIPT_DIR/tools/$p3a_desk" "$PATCH_ROOT/usr/share/applications/$p3a_desk"
+  fi
+done
+if [ -x "$PATCH_ROOT/usr/local/bin/bugalugs-handoff-init" ]; then
+  for hhome in "$PATCH_ROOT/etc/skel" "$PATCH_ROOT/home/user" "$PATCH_ROOT/home/revenant"; do
+    "$PATCH_ROOT/usr/local/bin/bugalugs-handoff-init" "$hhome" 2>/dev/null || true
+  done
 fi
 if [ -f "$SCRIPT_DIR/packs/electronics/parts_db.json" ]; then
   mkdir -p "$PATCH_ROOT/usr/share/revenant/electronics"
@@ -3462,7 +3536,7 @@ fi
 if [ -f "$SCRIPT_DIR/docs/09-BUGALUGS-ONLINE.md" ]; then
   cp -f "$SCRIPT_DIR/docs/09-BUGALUGS-ONLINE.md" "$PATCH_ROOT/usr/local/share/doc/revenant-os/" 2>/dev/null || true
 fi
-for doc_name in 10-BETA-ROADMAP.md 11-PACKS.md 12-FIRST-RUN.md 13-ELECTRONICS-BENCH.md; do
+for doc_name in 10-BETA-ROADMAP.md 11-PACKS.md 12-FIRST-RUN.md 13-ELECTRONICS-BENCH.md 14-HEALTH-AND-SECURITY.md; do
   if [ -f "$SCRIPT_DIR/docs/$doc_name" ]; then
     cp -f "$SCRIPT_DIR/docs/$doc_name" "$PATCH_ROOT/usr/local/share/doc/revenant-os/" 2>/dev/null || true
   fi
@@ -3835,6 +3909,9 @@ fi
 if [ -f "/mnt/target/etc/skel/Desktop/Bugalugs_Online.desktop" ]; then
   cp -a "/mnt/target/etc/skel/Desktop/Bugalugs_Online.desktop" "/mnt/target/home/$NEW_USER/Desktop/"
   chmod +x "/mnt/target/home/$NEW_USER/Desktop/Bugalugs_Online.desktop"
+fi
+if [ -x /mnt/target/usr/local/bin/bugalugs-handoff-init ]; then
+  /mnt/target/usr/local/bin/bugalugs-handoff-init "/mnt/target/home/$NEW_USER" 2>/dev/null || true
 fi
 # Clean up any legacy session switch, opencode, or pi shortcuts from installed desktops
 rm -f "/mnt/target/home/$NEW_USER/Desktop/Switch_to_"*.desktop "/mnt/target/home/$NEW_USER/Desktop/switch-to-"*.desktop "/mnt/target/home/$NEW_USER/Desktop/"*opencode*.desktop "/mnt/target/home/$NEW_USER/Desktop/"*OpenCode*.desktop "/mnt/target/home/$NEW_USER/Desktop/"pi*.desktop 2>/dev/null || true

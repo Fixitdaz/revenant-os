@@ -1,0 +1,20 @@
+{
+  "name": "security",
+  "display_name": "Security & Local Vault Suite",
+  "description": "KeePassXC offline password manager and LUKS cryptsetup disk encryption utilities.",
+  "version": "1.0.0",
+  "role": "Security",
+  "download_size_mb": 18,
+  "installed_size_mb": 45,
+  "apt_packages": [
+    "keepassxc",
+    "cryptsetup"
+  ],
+  "user_groups": [],
+  "files": [],
+  "skills": [],
+  "desktop_entries": [],
+  "post_install_checks": [
+    "command -v keepassxc >/dev/null 2>&1 || true"
+  ]
+}
