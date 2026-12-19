@@ -60,7 +60,8 @@ Instead of relying on mandatory cloud subscriptions, external API keys, or accou
   - **Tool Execution & Safety Guardrails**: `[EXEC]`, `[READ]`, `[WRITE]`, `[FETCH]`, `[DTC]`, `[MANUAL]`, `[SOLAR]`, `[GRID]`, `[BAND]`, `[CALL]` with `[Y/n]` confirmation, `/kamikaze` autonomous mode, ANSI prompt sanitization, and destructive-command `YES` safety guardrails.
   - **Live HUD, Voice & Field Tools**: Persistent bottom telemetry bar, `/handsfree` workshop voice loop, `/mic` Whisper STT, `/voice` Piper TTS, `/hw` & `/diag` hardware/serial sweep, `/compact`, `/save`/`/load`, `@/path/to/file`, and `/skills`.
   - **Master Mechanic Suite**: `/dtc`, `/vin`, `/recalls`, `/mot`, `/manual`, and `/charm` — see [**07: Master Mechanic & Diagnostic Suite**](./docs/07-MASTER-MECHANIC-SUITE.md).
-  - **Global Hotkey (`Super + M`)**: Press `Super + M` (or `Ctrl + Alt + M`) anywhere on the desktop to immediately trigger the floating voice assistant.
+  - **Global Hotkeys**: Press `Super + M` (or `Ctrl + Alt + M`) for the local voice assistant, or `Super + B` for **Bugalugs Online (Muse)**.
+  - **Bugalugs Online (Muse)**: Dedicated app-window launcher (`bugalugs` / `/bugalugs`) for your own Meta Muse account at `https://muse.ai`, with honest fallback to `Revenant Local Agent (Offline)` and optional `bugalugs-bridge` Tailscale setup. See [**09: Bugalugs Online (Muse)**](./docs/09-BUGALUGS-ONLINE.md).
   - Launch anytime via `revenant-voice`, `revenant-agent`, `revenant-agent --mic`, `ai`, or the desktop shortcuts.
 - **OpenInterpreter**: Pre-configured in `/etc/environment` pointing to `http://127.0.0.1:8080/v1`. Inspects code, executes terminal commands, and edits files autonomously.
 - **100% Sovereign Offline Footprint**: Completely self-contained offline architecture with zero external telemetry or cloud proxy dependencies. All inference, memory indexing, and speech recognition run 100% locally on device, saving ~350MB RAM.
@@ -155,6 +156,7 @@ Explore our dedicated documentation in the [`docs/`](./docs) directory:
 - [**06: i3 Window Manager Beginner's Manual**](./docs/06-I3-USER-MANUAL.md) - Jargon-free guide, visual splitting diagrams, workflows, and complete keybinding cheat sheet.
 - [**07: Master Mechanic & Diagnostic Suite**](./docs/07-MASTER-MECHANIC-SUITE.md) - Offline 28k+ DTC database (`/dtc`), UK DVSA MOT History API (`/mot`), NHTSA VIN/Recalls (`/vin`, `/recalls`), private Haynes/OEM PDF manual indexer (`/manual`), Operation CHARM connector (`/charm`), and offline field skills.
 - [**08: Amateur Radio / Ham Field Operator Suite**](./docs/08-AMATEUR-RADIO-SUITE.md) - `/ham` persona, `/solar` propagation, `/grid` & `/dist` bearings, `/band` dipole/vertical calculator, `/call` DXCC lookup, `/qso` ADIF 3.1 logger, `/rig` sweep, and Linux Ham stack (`wsjtx`, `fldigi`, `direwolf`, `rtl-sdr`, `hamlib`, `chirp`).
+- [**09: Bugalugs Online (Muse)**](./docs/09-BUGALUGS-ONLINE.md) - Dedicated Meta Muse launcher (`Super+B`), `/bugalugs` agent command, honest offline fallback, privacy isolation, and optional Tailscale reverse bridge.
 
 ---
 

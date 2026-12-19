@@ -55,9 +55,10 @@ Revenant OS features a native, ultra-lightweight autonomous agent written in Pyt
   - `/sysadmin` — Linux system recovery, networking, serial comms & disk forensics
   - `/ham` (or `/radio`, or `ham` CLI) — Amateur Radio Field Operator (UK Ofcom / Region 1, `/solar`, `/grid`, `/dist`, `/band`, `/call`, `/qso` ADIF 3.1, `/rig`)
 
-- **Dual-Engine Switching (Local Offline vs. On-Demand Cloud)**:
+- **Dual-Engine Switching & Online Mode**:
   - `/local` — Runs 100% offline via local `llama-server` (`127.0.0.1:8080`) and cleanly shuts down OmniRoute to reclaim RAM.
   - `/cloud` — Auto-boots the **OmniRoute** multi-provider router (`127.0.0.1:20128`) with out-of-the-box free-tier providers (`/cloud free`, `/cloud models`, `/cloud model <id>`, `/cloud config`).
+  - `/bugalugs` & `/bugalugs status` — Launches **Bugalugs Online (Muse)** (`https://muse.ai`) in a dedicated app window when online, or explains the honest fallback to **Revenant Local Agent (Offline)** when offline. See [**09: Bugalugs Online (Muse)**](./09-BUGALUGS-ONLINE.md).
 
 - **Live HUD, Predictive Text & Familiar Shortcuts**:
   - Persistent bottom status bar showing `Engine | Mode | Exec (SAFE[Y/n] / KAMIKAZE) | Voice | Hands-Free | Battery / Temp / RAM`.

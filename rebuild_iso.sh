@@ -1864,6 +1864,7 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
         '/charm', '/charm config', '/charm fetch',
         '/solar', '/grid', '/dist', '/band', '/call', '/qso', '/qso list', '/rig',
         '/cloud', '/cloud start', '/cloud stop', '/cloud free', '/cloud models', '/cloud model', '/cloud config', '/local',
+        '/bugalugs', '/bugalugs status',
         '/remember', '/recall', '/compact', '/save', '/load', '/sessions',
         '/skills', '/skill', '/fetch',
         '/voice', '/voice on', '/voice off', '/mute', '/unmute',
@@ -2406,6 +2407,46 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             print(f"\n{CYAN}{BOLD}Toughbook Hardware & Serial Sweep:{RESET}\n{sweep}\n")
             pending_user_input = f"Analyze this Toughbook hardware & serial diagnostic sweep and highlight any warnings, thermal/battery issues, or attached OBD/serial devices:\n\n{sweep}"
             continue
+        elif cmd_lower == '/bugalugs' or cmd_lower.startswith('/bugalugs '):
+            sub = user_input[9:].strip().lower()
+            bugalugs_bin = "/usr/local/bin/bugalugs" if os.path.exists("/usr/local/bin/bugalugs") else shutil.which("bugalugs")
+            if sub == 'status':
+                if bugalugs_bin:
+                    try:
+                        res = subprocess.run([bugalugs_bin, "--status"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=10)
+                        print(f"\n{CYAN}{res.stdout.strip()}{RESET}\n")
+                    except Exception as e:
+                        print(f"\n{RED}[!] Could not run bugalugs --status: {e}{RESET}\n")
+                else:
+                    print(f"\n{YELLOW}[!] /usr/local/bin/bugalugs is not installed yet. Run 'sudo revenant-update' to install it.{RESET}\n")
+                continue
+            online_ok = False
+            try:
+                req = urllib.request.Request("https://muse.ai", method="HEAD")
+                with urllib.request.urlopen(req, timeout=4):
+                    online_ok = True
+            except urllib.error.HTTPError:
+                online_ok = True
+            except Exception:
+                online_ok = False
+            if not online_ok:
+                print(f"\n{YELLOW}[!] Bugalugs Online (Muse) is unreachable right now (you appear to be offline).{RESET}")
+                print(f"{DIM}    This session is Revenant Local Agent (Offline - Qwen on your Toughbook), not Bugalugs in the cloud.{RESET}")
+                print(f"{DIM}    Continue typing here for offline local help, or run /bugalugs status to check connectivity.{RESET}\n")
+                continue
+            if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+                print(f"\n{YELLOW}[!] No graphical desktop display detected in this terminal.{RESET}")
+                print(f"{DIM}    Open Bugalugs Online (Muse) from XFCE/i3 with Super+B or the desktop icon.{RESET}\n")
+                continue
+            if not bugalugs_bin:
+                print(f"\n{RED}[!] /usr/local/bin/bugalugs was not found. Run 'sudo revenant-update' to install it.{RESET}\n")
+                continue
+            try:
+                subprocess.Popen([bugalugs_bin], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                print(f"\n{GREEN}[✓] Launching Bugalugs Online (Muse) desktop window (https://muse.ai).{RESET}\n")
+            except Exception as e:
+                print(f"\n{RED}[!] Failed to launch Bugalugs Online: {e}{RESET}\n")
+            continue
         elif cmd_lower in ('/help', '/?'):
             print(f"\n{CYAN}{BOLD}Revenant Field Agent Commands:{RESET}")
             print(f"  {BOLD}/mechanic{RESET}        Switch to Automotive OBD-II DTC & CAN Bus mode")
@@ -2421,6 +2462,7 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             print(f"  {BOLD}/cloud models{RESET}       List all available models registered in OmniRoute")
             print(f"  {BOLD}/cloud model <id>{RESET}   Switch active OmniRoute model (e.g. auto, opencode/qwen...)")
             print(f"  {BOLD}/local{RESET}           Switch to Offline Local 3B Model (shuts down OmniRoute)")
+            print(f"  {BOLD}/bugalugs [status]{RESET} Open Bugalugs Online (Muse) window or check status")
             print(f"  {BOLD}/hw | /diag{RESET}       Hardware/serial sweep (/diag sends sweep to agent)")
             print(f"  {BOLD}/skills | /skill <n>{RESET} List or load offline field skill packs")
             print(f"  {BOLD}/dtc <code [make]>{RESET} Offline 28,220+ OBD-II / OEM fault code lookup")
@@ -2745,25 +2787,44 @@ exec /usr/local/bin/revenant-agent --mode sysadmin "$@"
 WRAP_SYS
 chmod +x "$PATCH_ROOT/usr/local/bin/ai-sysadmin"
 
-# Single polished desktop launcher: Revenant Field Agent
-mkdir -p "$PATCH_ROOT/usr/share/applications"
+# Single polished desktop launcher: Revenant Local Agent (Offline) + Bugalugs Online (Muse)
+mkdir -p "$PATCH_ROOT/usr/share/applications" "$PATCH_ROOT/usr/share/revenant"
 cat << 'AGENT_DESK_EOF' > "$PATCH_ROOT/usr/share/applications/revenant-agent.desktop"
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=Revenant Field Agent
-Comment=Autonomous AI Field Agent (Mechanic, Electronics, SysAdmin, Cloud & Memory)
+Name=Revenant Local Agent (Offline)
+Comment=Autonomous AI Field Agent running local Qwen on Toughbook (Mechanic, Electronics, SysAdmin, Ham)
 Exec=xfce4-terminal --title="Revenant Field Agent" --geometry=105x32 -e "/usr/local/bin/revenant-agent"
 Icon=utilities-terminal
 Terminal=false
 Categories=Development;System;Utility;
 AGENT_DESK_EOF
 
+if [ -f "$SCRIPT_DIR/tools/bugalugs" ]; then
+  cp -f "$SCRIPT_DIR/tools/bugalugs" "$PATCH_ROOT/usr/local/bin/bugalugs"
+  chmod +x "$PATCH_ROOT/usr/local/bin/bugalugs"
+fi
+if [ -f "$SCRIPT_DIR/tools/bugalugs-bridge" ]; then
+  cp -f "$SCRIPT_DIR/tools/bugalugs-bridge" "$PATCH_ROOT/usr/local/bin/bugalugs-bridge"
+  chmod +x "$PATCH_ROOT/usr/local/bin/bugalugs-bridge"
+fi
+if [ -f "$SCRIPT_DIR/tools/bugalugs-offline.html" ]; then
+  cp -f "$SCRIPT_DIR/tools/bugalugs-offline.html" "$PATCH_ROOT/usr/share/revenant/bugalugs-offline.html"
+fi
+if [ -f "$SCRIPT_DIR/tools/bugalugs-online.desktop" ]; then
+  cp -f "$SCRIPT_DIR/tools/bugalugs-online.desktop" "$PATCH_ROOT/usr/share/applications/bugalugs-online.desktop"
+fi
+
 for ddir in "$PATCH_ROOT/etc/skel/Desktop" "$PATCH_ROOT/root/Desktop" "$PATCH_ROOT/home/user/Desktop" "$PATCH_ROOT/home/revenant/Desktop"; do
   mkdir -p "$ddir"
   rm -f "$ddir/"pi*.desktop "$ddir/"*opencode*.desktop 2>/dev/null || true
   cp -f "$PATCH_ROOT/usr/share/applications/revenant-agent.desktop" "$ddir/Revenant_Agent.desktop" 2>/dev/null || true
   chmod +x "$ddir/Revenant_Agent.desktop" 2>/dev/null || true
+  if [ -f "$PATCH_ROOT/usr/share/applications/bugalugs-online.desktop" ]; then
+    cp -f "$PATCH_ROOT/usr/share/applications/bugalugs-online.desktop" "$ddir/Bugalugs_Online.desktop" 2>/dev/null || true
+    chmod +x "$ddir/Bugalugs_Online.desktop" 2>/dev/null || true
+  fi
 done
 
 # Install Agent Reach and Curated Field Skills
@@ -2992,8 +3053,8 @@ DESKEOF
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=Revenant Autonomous Agent
-Comment=Interactive Field Agent for Panasonic Toughbook
+Name=Revenant Local Agent (Offline)
+Comment=Interactive Local Qwen Field Agent for Panasonic Toughbook
 Exec=xfce4-terminal --title="Revenant Field Agent" --geometry=100x30 -e "/usr/local/bin/revenant-agent"
 Icon=terminal
 Terminal=false
@@ -3001,6 +3062,11 @@ StartupNotify=true
 Categories=System;Utility;Development;
 AGENTDESK_EOF
   chmod +x "$ddir/Revenant_Agent.desktop"
+
+  if [ -f "$PATCH_ROOT/usr/share/applications/bugalugs-online.desktop" ]; then
+    cp -f "$PATCH_ROOT/usr/share/applications/bugalugs-online.desktop" "$ddir/Bugalugs_Online.desktop"
+    chmod +x "$ddir/Bugalugs_Online.desktop"
+  fi
 
   cat << 'VOICEDESK_EOF' > "$ddir/Revenant_Voice.desktop"
 [Desktop Entry]
@@ -3061,6 +3127,7 @@ SHOW_TEXT() {
  Mod + Shift + q        Close the active window (like clicking the red X)
  Mod + m                Activate AI Voice Assistant (microphone prompt)
  Ctrl + Alt + m         Secondary Voice Assistant hotkey
+ Mod + b                Open Bugalugs Online (Muse) / Offline Fallback
  Mod + F1               Open this Quick Reference guide
  switch-to-xfce         Type in terminal to return to graphical XFCE desktop
  Mod + Shift + e        Log out / Exit i3 (click red bar at top to confirm)
@@ -3127,6 +3194,9 @@ ln -sf /usr/local/bin/revenant-i3-help "$PATCH_ROOT/usr/local/bin/i3-help"
 mkdir -p "$PATCH_ROOT/usr/local/share/doc/revenant-os"
 if [ -f "$SCRIPT_DIR/docs/06-I3-USER-MANUAL.md" ]; then
   cp -f "$SCRIPT_DIR/docs/06-I3-USER-MANUAL.md" "$PATCH_ROOT/usr/local/share/doc/revenant-os/" 2>/dev/null || true
+fi
+if [ -f "$SCRIPT_DIR/docs/09-BUGALUGS-ONLINE.md" ]; then
+  cp -f "$SCRIPT_DIR/docs/09-BUGALUGS-ONLINE.md" "$PATCH_ROOT/usr/local/share/doc/revenant-os/" 2>/dev/null || true
 fi
 
 mkdir -p "$PATCH_ROOT/usr/share/applications"
@@ -3249,6 +3319,7 @@ XFPANEL_EOF
     <property name="custom" type="empty">
       <property name="&lt;Super&gt;m" type="string" value="/usr/local/bin/revenant-voice"/>
       <property name="&lt;Primary&gt;&lt;Alt&gt;m" type="string" value="/usr/local/bin/revenant-voice"/>
+      <property name="&lt;Super&gt;b" type="string" value="/usr/local/bin/bugalugs"/>
     </property>
   </property>
 </channel>
@@ -3263,11 +3334,13 @@ SHORTCUTS_EOF
   sed -i '/Revenant OS Voice Assistant Hotkeys/d' "$u_home/.config/i3/config" 2>/dev/null || true
   sed -i '/Revenant OS Hotkeys & Quick Reference/d' "$u_home/.config/i3/config" 2>/dev/null || true
   sed -i '/revenant-agent/d' "$u_home/.config/i3/config" 2>/dev/null || true
+  sed -i '/\/usr\/local\/bin\/bugalugs/d' "$u_home/.config/i3/config" 2>/dev/null || true
   cat << 'I3_HOTKEY' >> "$u_home/.config/i3/config"
 
 # Revenant OS Hotkeys & Quick Reference
 bindsym $mod+m exec --no-startup-id /usr/local/bin/revenant-voice
 bindsym Mod1+Control+m exec --no-startup-id /usr/local/bin/revenant-voice
+bindsym $mod+b exec --no-startup-id /usr/local/bin/bugalugs
 bindsym $mod+Shift+a exec --no-startup-id xfce4-terminal --title="Revenant Field Agent" --geometry=105x32 -e "revenant-agent"
 bindsym $mod+Shift+m exec --no-startup-id xfce4-terminal --title="Revenant Motor Mechanic" --geometry=105x32 -e "revenant-agent --mode mechanic"
 bindsym $mod+Shift+e exec --no-startup-id xfce4-terminal --title="Revenant Electronics Specialist" --geometry=105x32 -e "revenant-agent --mode electronics"
@@ -3488,6 +3561,10 @@ if [ -f "/mnt/target/etc/skel/Desktop/Revenant_Agent.desktop" ]; then
   cp -a "/mnt/target/etc/skel/Desktop/Revenant_Agent.desktop" "/mnt/target/home/$NEW_USER/Desktop/"
   chmod +x "/mnt/target/home/$NEW_USER/Desktop/Revenant_Agent.desktop"
 fi
+if [ -f "/mnt/target/etc/skel/Desktop/Bugalugs_Online.desktop" ]; then
+  cp -a "/mnt/target/etc/skel/Desktop/Bugalugs_Online.desktop" "/mnt/target/home/$NEW_USER/Desktop/"
+  chmod +x "/mnt/target/home/$NEW_USER/Desktop/Bugalugs_Online.desktop"
+fi
 # Clean up any legacy session switch, opencode, or pi shortcuts from installed desktops
 rm -f "/mnt/target/home/$NEW_USER/Desktop/Switch_to_"*.desktop "/mnt/target/home/$NEW_USER/Desktop/switch-to-"*.desktop "/mnt/target/home/$NEW_USER/Desktop/"*opencode*.desktop "/mnt/target/home/$NEW_USER/Desktop/"*OpenCode*.desktop "/mnt/target/home/$NEW_USER/Desktop/"pi*.desktop 2>/dev/null || true
 rm -f "/mnt/target/etc/skel/Desktop/Switch_to_"*.desktop "/mnt/target/etc/skel/Desktop/switch-to-"*.desktop "/mnt/target/etc/skel/Desktop/"*opencode*.desktop "/mnt/target/etc/skel/Desktop/"*OpenCode*.desktop "/mnt/target/etc/skel/Desktop/"pi*.desktop 2>/dev/null || true
@@ -3504,11 +3581,13 @@ for i3_cfg in /mnt/target/etc/i3/config /mnt/target/etc/skel/.config/i3/config /
     sed -i '/Revenant OS Voice Assistant Hotkeys/d' "$i3_cfg" 2>/dev/null || true
     sed -i '/Revenant OS Hotkeys & Quick Reference/d' "$i3_cfg" 2>/dev/null || true
     sed -i '/revenant-agent/d' "$i3_cfg" 2>/dev/null || true
+    sed -i '/\/usr\/local\/bin\/bugalugs/d' "$i3_cfg" 2>/dev/null || true
     cat << 'I3_HOTKEY' >> "$i3_cfg"
 
 # Revenant OS Hotkeys & Quick Reference
 bindsym $mod+m exec --no-startup-id /usr/local/bin/revenant-voice
 bindsym Mod1+Control+m exec --no-startup-id /usr/local/bin/revenant-voice
+bindsym $mod+b exec --no-startup-id /usr/local/bin/bugalugs
 bindsym $mod+Shift+a exec --no-startup-id xfce4-terminal --title="Revenant Field Agent" --geometry=105x32 -e "revenant-agent"
 bindsym $mod+Shift+m exec --no-startup-id xfce4-terminal --title="Revenant Motor Mechanic" --geometry=105x32 -e "revenant-agent --mode mechanic"
 bindsym $mod+Shift+e exec --no-startup-id xfce4-terminal --title="Revenant Electronics Specialist" --geometry=105x32 -e "revenant-agent --mode electronics"

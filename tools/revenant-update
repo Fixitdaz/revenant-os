@@ -74,13 +74,44 @@ for arg in "$@"; do
         exit 1
       fi
       echo -e "${YELLOW}[*] Rolling back Revenant OS to previous OTA snapshot...${RESET}"
-      for bin_name in revenant-agent ai revenant-update; do
+      for bin_name in revenant-agent ai revenant-update bugalugs bugalugs-bridge; do
         if [ -f "$BACKUP_DIR/$bin_name" ]; then
           cp -f "$BACKUP_DIR/$bin_name" "/usr/local/bin/$bin_name"
           chmod +x "/usr/local/bin/$bin_name"
           echo -e "${GREEN}[✓] Restored /usr/local/bin/$bin_name${RESET}"
+        elif [ "$bin_name" = "bugalugs" ] && [ -f "$BACKUP_DIR/absent_bugalugs" ]; then
+          rm -f /usr/local/bin/bugalugs
+          echo -e "${GREEN}[✓] Removed newly added /usr/local/bin/bugalugs${RESET}"
+        elif [ "$bin_name" = "bugalugs-bridge" ] && [ -f "$BACKUP_DIR/absent_bugalugs_bridge" ]; then
+          rm -f /usr/local/bin/bugalugs-bridge
+          echo -e "${GREEN}[✓] Removed newly added /usr/local/bin/bugalugs-bridge${RESET}"
         fi
       done
+      if [ -f "$BACKUP_DIR/bugalugs-offline.html" ]; then
+        mkdir -p /usr/share/revenant
+        cp -f "$BACKUP_DIR/bugalugs-offline.html" /usr/share/revenant/bugalugs-offline.html
+        echo -e "${GREEN}[✓] Restored /usr/share/revenant/bugalugs-offline.html${RESET}"
+      elif [ -f "$BACKUP_DIR/absent_bugalugs_offline" ]; then
+        rm -f /usr/share/revenant/bugalugs-offline.html
+        echo -e "${GREEN}[✓] Removed newly added /usr/share/revenant/bugalugs-offline.html${RESET}"
+      fi
+      if [ -f "$BACKUP_DIR/bugalugs-online.desktop" ]; then
+        mkdir -p /usr/share/applications
+        cp -f "$BACKUP_DIR/bugalugs-online.desktop" /usr/share/applications/bugalugs-online.desktop
+        echo -e "${GREEN}[✓] Restored /usr/share/applications/bugalugs-online.desktop${RESET}"
+      elif [ -f "$BACKUP_DIR/absent_bugalugs_desktop" ]; then
+        rm -f /usr/share/applications/bugalugs-online.desktop
+        rm -f /etc/skel/Desktop/Bugalugs_Online.desktop /root/Desktop/Bugalugs_Online.desktop /home/*/Desktop/Bugalugs_Online.desktop 2>/dev/null || true
+        echo -e "${GREEN}[✓] Removed newly added Bugalugs Online desktop entries${RESET}"
+      fi
+      if [ -f "$BACKUP_DIR/09-BUGALUGS-ONLINE.md" ]; then
+        mkdir -p /usr/local/share/doc/revenant-os
+        cp -f "$BACKUP_DIR/09-BUGALUGS-ONLINE.md" /usr/local/share/doc/revenant-os/09-BUGALUGS-ONLINE.md
+        echo -e "${GREEN}[✓] Restored /usr/local/share/doc/revenant-os/09-BUGALUGS-ONLINE.md${RESET}"
+      elif [ -f "$BACKUP_DIR/absent_bugalugs_doc" ]; then
+        rm -f /usr/local/share/doc/revenant-os/09-BUGALUGS-ONLINE.md
+        echo -e "${GREEN}[✓] Removed newly added /usr/local/share/doc/revenant-os/09-BUGALUGS-ONLINE.md${RESET}"
+      fi
       if [ -f "$BACKUP_DIR/version.json" ]; then
         mkdir -p /etc/revenant
         cp -f "$BACKUP_DIR/version.json" "$LOCAL_VERSION_FILE"
@@ -185,13 +216,33 @@ fi
 
 # Snapshot current binaries and version manifest for offline rollback (--rollback)
 OTA_BACKUP_DIR="/var/backups/revenant-ota/latest"
+rm -rf "$OTA_BACKUP_DIR"
 mkdir -p "$OTA_BACKUP_DIR"
 chmod 700 /var/backups/revenant-ota
-for bin_name in revenant-agent ai revenant-update; do
+for bin_name in revenant-agent ai revenant-update bugalugs bugalugs-bridge; do
   if [ -f "/usr/local/bin/$bin_name" ]; then
     cp -f "/usr/local/bin/$bin_name" "$OTA_BACKUP_DIR/$bin_name"
+  elif [ "$bin_name" = "bugalugs" ]; then
+    touch "$OTA_BACKUP_DIR/absent_bugalugs"
+  elif [ "$bin_name" = "bugalugs-bridge" ]; then
+    touch "$OTA_BACKUP_DIR/absent_bugalugs_bridge"
   fi
 done
+if [ -f /usr/share/revenant/bugalugs-offline.html ]; then
+  cp -f /usr/share/revenant/bugalugs-offline.html "$OTA_BACKUP_DIR/bugalugs-offline.html"
+else
+  touch "$OTA_BACKUP_DIR/absent_bugalugs_offline"
+fi
+if [ -f /usr/share/applications/bugalugs-online.desktop ]; then
+  cp -f /usr/share/applications/bugalugs-online.desktop "$OTA_BACKUP_DIR/bugalugs-online.desktop"
+else
+  touch "$OTA_BACKUP_DIR/absent_bugalugs_desktop"
+fi
+if [ -f /usr/local/share/doc/revenant-os/09-BUGALUGS-ONLINE.md ]; then
+  cp -f /usr/local/share/doc/revenant-os/09-BUGALUGS-ONLINE.md "$OTA_BACKUP_DIR/09-BUGALUGS-ONLINE.md"
+else
+  touch "$OTA_BACKUP_DIR/absent_bugalugs_doc"
+fi
 if [ -f "$LOCAL_VERSION_FILE" ]; then
   cp -f "$LOCAL_VERSION_FILE" "$OTA_BACKUP_DIR/version.json"
 fi
@@ -2291,6 +2342,7 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
         '/charm', '/charm config', '/charm fetch',
         '/solar', '/grid', '/dist', '/band', '/call', '/qso', '/qso list', '/rig',
         '/cloud', '/cloud start', '/cloud stop', '/cloud free', '/cloud models', '/cloud model', '/cloud config', '/local',
+        '/bugalugs', '/bugalugs status',
         '/remember', '/recall', '/compact', '/save', '/load', '/sessions',
         '/skills', '/skill', '/fetch',
         '/voice', '/voice on', '/voice off', '/mute', '/unmute',
@@ -2833,6 +2885,46 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             print(f"\n{CYAN}{BOLD}Toughbook Hardware & Serial Sweep:{RESET}\n{sweep}\n")
             pending_user_input = f"Analyze this Toughbook hardware & serial diagnostic sweep and highlight any warnings, thermal/battery issues, or attached OBD/serial devices:\n\n{sweep}"
             continue
+        elif cmd_lower == '/bugalugs' or cmd_lower.startswith('/bugalugs '):
+            sub = user_input[9:].strip().lower()
+            bugalugs_bin = "/usr/local/bin/bugalugs" if os.path.exists("/usr/local/bin/bugalugs") else shutil.which("bugalugs")
+            if sub == 'status':
+                if bugalugs_bin:
+                    try:
+                        res = subprocess.run([bugalugs_bin, "--status"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=10)
+                        print(f"\n{CYAN}{res.stdout.strip()}{RESET}\n")
+                    except Exception as e:
+                        print(f"\n{RED}[!] Could not run bugalugs --status: {e}{RESET}\n")
+                else:
+                    print(f"\n{YELLOW}[!] /usr/local/bin/bugalugs is not installed yet. Run 'sudo revenant-update' to install it.{RESET}\n")
+                continue
+            online_ok = False
+            try:
+                req = urllib.request.Request("https://muse.ai", method="HEAD")
+                with urllib.request.urlopen(req, timeout=4):
+                    online_ok = True
+            except urllib.error.HTTPError:
+                online_ok = True
+            except Exception:
+                online_ok = False
+            if not online_ok:
+                print(f"\n{YELLOW}[!] Bugalugs Online (Muse) is unreachable right now (you appear to be offline).{RESET}")
+                print(f"{DIM}    This session is Revenant Local Agent (Offline - Qwen on your Toughbook), not Bugalugs in the cloud.{RESET}")
+                print(f"{DIM}    Continue typing here for offline local help, or run /bugalugs status to check connectivity.{RESET}\n")
+                continue
+            if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+                print(f"\n{YELLOW}[!] No graphical desktop display detected in this terminal.{RESET}")
+                print(f"{DIM}    Open Bugalugs Online (Muse) from XFCE/i3 with Super+B or the desktop icon.{RESET}\n")
+                continue
+            if not bugalugs_bin:
+                print(f"\n{RED}[!] /usr/local/bin/bugalugs was not found. Run 'sudo revenant-update' to install it.{RESET}\n")
+                continue
+            try:
+                subprocess.Popen([bugalugs_bin], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                print(f"\n{GREEN}[✓] Launching Bugalugs Online (Muse) desktop window (https://muse.ai).{RESET}\n")
+            except Exception as e:
+                print(f"\n{RED}[!] Failed to launch Bugalugs Online: {e}{RESET}\n")
+            continue
         elif cmd_lower in ('/help', '/?'):
             print(f"\n{CYAN}{BOLD}Revenant Field Agent Commands:{RESET}")
             print(f"  {BOLD}/mechanic{RESET}        Switch to Automotive OBD-II DTC & CAN Bus mode")
@@ -2848,6 +2940,7 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             print(f"  {BOLD}/cloud models{RESET}       List all available models registered in OmniRoute")
             print(f"  {BOLD}/cloud model <id>{RESET}   Switch active OmniRoute model (e.g. auto, opencode/qwen...)")
             print(f"  {BOLD}/local{RESET}           Switch to Offline Local 3B Model (shuts down OmniRoute)")
+            print(f"  {BOLD}/bugalugs [status]{RESET} Open Bugalugs Online (Muse) window or check status")
             print(f"  {BOLD}/hw | /diag{RESET}       Hardware/serial sweep (/diag sends sweep to agent)")
             print(f"  {BOLD}/skills | /skill <n>{RESET} List or load offline field skill packs")
             print(f"  {BOLD}/dtc <code [make]>{RESET} Offline 28,220+ OBD-II / OEM fault code lookup")
@@ -3041,19 +3134,49 @@ Provide exact, reliable terminal commands and concise technical explanations.
 Focus on: $ARGUMENTS
 PROMPT_SYSADMIN_GLOBAL_EOF
 
-# Single polished desktop launcher: Revenant Field Agent
-mkdir -p /usr/share/applications
+# Single polished desktop launcher: Revenant Local Agent (Offline) + Bugalugs Online (Muse)
+mkdir -p /usr/share/applications /usr/share/revenant
 cat << 'AGENT_DESK_EOF' > /usr/share/applications/revenant-agent.desktop
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=Revenant Field Agent
-Comment=Autonomous AI Field Agent (Mechanic, Electronics, SysAdmin, Cloud & Memory)
+Name=Revenant Local Agent (Offline)
+Comment=Autonomous AI Field Agent running local Qwen on Toughbook (Mechanic, Electronics, SysAdmin, Ham)
 Exec=xfce4-terminal --title="Revenant Field Agent" --geometry=105x32 -e "/usr/local/bin/revenant-agent"
 Icon=utilities-terminal
 Terminal=false
 Categories=Development;System;Utility;
 AGENT_DESK_EOF
+
+REPO_ROOT_LOCAL="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd || true)"
+sync_bugalugs_asset() {
+  local rel_path="$1"
+  local dest_path="$2"
+  local mode="${3:-0644}"
+  if [ -n "$REPO_ROOT_LOCAL" ] && [ -f "$REPO_ROOT_LOCAL/$rel_path" ]; then
+    cp -f "$REPO_ROOT_LOCAL/$rel_path" "$dest_path"
+  else
+    local tmp_asset
+    tmp_asset="$(mktemp /tmp/revenant-asset.XXXXXX)"
+    if curl -fsSL -H "Cache-Control: no-cache" --connect-timeout 8 "$RAW_BASE/$rel_path" -o "$tmp_asset" 2>/dev/null || \
+       curl -fsSL -L -H "Cache-Control: no-cache" --connect-timeout 8 "$RAW_FALLBACK/$rel_path" -o "$tmp_asset" 2>/dev/null; then
+      if [ -s "$tmp_asset" ]; then
+        cp -f "$tmp_asset" "$dest_path"
+      fi
+    fi
+    rm -f "$tmp_asset"
+  fi
+  if [ -f "$dest_path" ]; then
+    chmod "$mode" "$dest_path" 2>/dev/null || true
+  fi
+}
+
+mkdir -p /usr/local/share/doc/revenant-os
+sync_bugalugs_asset "tools/bugalugs" "/usr/local/bin/bugalugs" "0755"
+sync_bugalugs_asset "tools/bugalugs-bridge" "/usr/local/bin/bugalugs-bridge" "0755"
+sync_bugalugs_asset "tools/bugalugs-offline.html" "/usr/share/revenant/bugalugs-offline.html" "0644"
+sync_bugalugs_asset "tools/bugalugs-online.desktop" "/usr/share/applications/bugalugs-online.desktop" "0644"
+sync_bugalugs_asset "docs/09-BUGALUGS-ONLINE.md" "/usr/local/share/doc/revenant-os/09-BUGALUGS-ONLINE.md" "0644"
 
 for ddir in /etc/skel/Desktop /root/Desktop /home/*/Desktop; do
   if [ -d "$ddir" ]; then
@@ -3062,6 +3185,11 @@ for ddir in /etc/skel/Desktop /root/Desktop /home/*/Desktop; do
     chmod +x "$ddir/Revenant_Agent.desktop" 2>/dev/null || true
     u_owner=$(stat -c '%u:%g' "$ddir" 2>/dev/null || echo "1000:1000")
     chown "$u_owner" "$ddir/Revenant_Agent.desktop" 2>/dev/null || true
+    if [ -f /usr/share/applications/bugalugs-online.desktop ]; then
+      cp -f /usr/share/applications/bugalugs-online.desktop "$ddir/Bugalugs_Online.desktop" 2>/dev/null || true
+      chmod +x "$ddir/Bugalugs_Online.desktop" 2>/dev/null || true
+      chown "$u_owner" "$ddir/Bugalugs_Online.desktop" 2>/dev/null || true
+    fi
   fi
 done
 
@@ -3285,8 +3413,8 @@ DESKEOF
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=Revenant Autonomous Agent
-Comment=Interactive Field Agent for Panasonic Toughbook
+Name=Revenant Local Agent (Offline)
+Comment=Interactive Local Qwen Field Agent for Panasonic Toughbook
 Exec=xfce4-terminal --title="Revenant Field Agent" --geometry=100x30 -e "/usr/local/bin/revenant-agent"
 Icon=terminal
 Terminal=false
@@ -3294,6 +3422,11 @@ StartupNotify=true
 Categories=System;Utility;Development;
 AGENTDESK_EOF
     chmod +x "$ddir/Revenant_Agent.desktop"
+
+    if [ -f /usr/share/applications/bugalugs-online.desktop ]; then
+      cp -f /usr/share/applications/bugalugs-online.desktop "$ddir/Bugalugs_Online.desktop"
+      chmod +x "$ddir/Bugalugs_Online.desktop"
+    fi
 
     cat << 'VOICEDESK_EOF' > "$ddir/Revenant_Voice.desktop"
 [Desktop Entry]
@@ -3310,7 +3443,7 @@ VOICEDESK_EOF
     chmod +x "$ddir/Revenant_Voice.desktop"
 
     u_owner=$(stat -c '%u:%g' "$ddir" 2>/dev/null || echo "1000:1000")
-    chown "$u_owner" "$ddir/Start_AI_Engine.desktop" "$ddir/Revenant_Agent.desktop" "$ddir/Revenant_Voice.desktop" 2>/dev/null || true
+    chown "$u_owner" "$ddir/Start_AI_Engine.desktop" "$ddir/Revenant_Agent.desktop" "$ddir/Revenant_Voice.desktop" "$ddir/Bugalugs_Online.desktop" 2>/dev/null || true
   fi
 done
 
@@ -3373,6 +3506,7 @@ SHOW_TEXT() {
  Mod + Shift + q        Close the active window (like clicking the red X)
  Mod + m                Activate AI Voice Assistant (microphone prompt)
  Ctrl + Alt + m         Secondary Voice Assistant hotkey
+ Mod + b                Open Bugalugs Online (Muse) / Offline Fallback
  Mod + F1               Open this Quick Reference guide
  switch-to-xfce         Type in terminal to return to graphical XFCE desktop
  Mod + Shift + e        Log out / Exit i3 (click red bar at top to confirm)
@@ -3538,13 +3672,15 @@ for i3_cfg in /etc/i3/config /etc/skel/.config/i3/config /root/.config/i3/config
     sed -i '/title="OpenCode/d' "$i3_cfg" 2>/dev/null || true
     sed -i '/revenant-i3-help/d' "$i3_cfg" 2>/dev/null || true
     sed -i '/Revenant OS Voice Assistant Hotkeys/d' "$i3_cfg" 2>/dev/null || true
-    # Revenant OS Hotkeys & Quick Reference
+    sed -i '/Revenant OS Hotkeys & Quick Reference/d' "$i3_cfg" 2>/dev/null || true
     sed -i '/revenant-agent/d' "$i3_cfg" 2>/dev/null || true
+    sed -i '/\/usr\/local\/bin\/bugalugs/d' "$i3_cfg" 2>/dev/null || true
     cat << 'I3_HOTKEY' >> "$i3_cfg"
 
 # Revenant OS Hotkeys & Quick Reference
 bindsym $mod+m exec --no-startup-id /usr/local/bin/revenant-voice
 bindsym Mod1+Control+m exec --no-startup-id /usr/local/bin/revenant-voice
+bindsym $mod+b exec --no-startup-id /usr/local/bin/bugalugs
 bindsym $mod+Shift+a exec --no-startup-id xfce4-terminal --title="Revenant Field Agent" --geometry=105x32 -e "revenant-agent"
 bindsym $mod+Shift+m exec --no-startup-id xfce4-terminal --title="Revenant Motor Mechanic" --geometry=105x32 -e "revenant-agent --mode mechanic"
 bindsym $mod+Shift+e exec --no-startup-id xfce4-terminal --title="Revenant Electronics Specialist" --geometry=105x32 -e "revenant-agent --mode electronics"
@@ -3587,7 +3723,8 @@ for base in dirs:
 
     shortcuts = {
         '<Super>m': '/usr/local/bin/revenant-voice',
-        '<Primary><Alt>m': '/usr/local/bin/revenant-voice'
+        '<Primary><Alt>m': '/usr/local/bin/revenant-voice',
+        '<Super>b': '/usr/local/bin/bugalugs'
     }
     for sc, val in shortcuts.items():
         existing = custom_prop.find(f\"./property[@name='{sc}']\")
@@ -3717,6 +3854,7 @@ if [ -n "$DISPLAY" ]; then
   xfconf-query -c xfce4-panel -p "/panels/panel-1/dark-mode" -s true --create -t bool 2>/dev/null || true
   xfconf-query -c xfce4-keyboard-shortcuts -p "/commands/custom/<Super>m" -s "/usr/local/bin/revenant-voice" --create -t string 2>/dev/null || true
   xfconf-query -c xfce4-keyboard-shortcuts -p "/commands/custom/<Primary><Alt>m" -s "/usr/local/bin/revenant-voice" --create -t string 2>/dev/null || true
+  xfconf-query -c xfce4-keyboard-shortcuts -p "/commands/custom/<Super>b" -s "/usr/local/bin/bugalugs" --create -t string 2>/dev/null || true
   xfconf-query -c xfce4-keyboard-shortcuts -p "/commands/custom/<Super>v" -r 2>/dev/null || true
 fi
 
