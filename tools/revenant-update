@@ -74,7 +74,7 @@ for arg in "$@"; do
         exit 1
       fi
       echo -e "${YELLOW}[*] Rolling back Revenant OS to previous OTA snapshot...${RESET}"
-      for bin_name in revenant-agent ai revenant-update bugalugs bugalugs-bridge revenant-packs revenant-first-run revenant-bench revenant-health revenant-security revenant-models bugalugs-handoff-init; do
+      for bin_name in revenant-agent ai revenant-update bugalugs bugalugs-bridge revenant-packs revenant-first-run revenant-bench revenant-health revenant-security revenant-models bugalugs-handoff-init revenant-field revenant-a11y revenant-backup revenant-bugreport; do
         if [ -f "$BACKUP_DIR/$bin_name" ]; then
           cp -f "$BACKUP_DIR/$bin_name" "/usr/local/bin/$bin_name"
           chmod +x "/usr/local/bin/$bin_name"
@@ -145,7 +145,7 @@ for arg in "$@"; do
       elif [ -f "$BACKUP_DIR/absent_security_desktop" ]; then
         rm -f /usr/share/applications/revenant-security.desktop
       fi
-      for doc_name in 09-BUGALUGS-ONLINE.md 10-BETA-ROADMAP.md 11-PACKS.md 12-FIRST-RUN.md 13-ELECTRONICS-BENCH.md 14-HEALTH-AND-SECURITY.md; do
+      for doc_name in 09-BUGALUGS-ONLINE.md 10-BETA-ROADMAP.md 11-PACKS.md 12-FIRST-RUN.md 13-ELECTRONICS-BENCH.md 14-HEALTH-AND-SECURITY.md 15-FIELD-TOOLS.md 16-ACCESSIBILITY.md 17-BACKUP-AND-RESCUE.md; do
         if [ -f "$BACKUP_DIR/$doc_name" ]; then
           mkdir -p /usr/local/share/doc/revenant-os
           cp -f "$BACKUP_DIR/$doc_name" "/usr/local/share/doc/revenant-os/$doc_name"
@@ -260,7 +260,7 @@ OTA_BACKUP_DIR="/var/backups/revenant-ota/latest"
 rm -rf "$OTA_BACKUP_DIR"
 mkdir -p "$OTA_BACKUP_DIR"
 chmod 700 /var/backups/revenant-ota
-for bin_name in revenant-agent ai revenant-update bugalugs bugalugs-bridge revenant-packs revenant-first-run revenant-bench revenant-health revenant-security revenant-models bugalugs-handoff-init; do
+for bin_name in revenant-agent ai revenant-update bugalugs bugalugs-bridge revenant-packs revenant-first-run revenant-bench revenant-health revenant-security revenant-models bugalugs-handoff-init revenant-field revenant-a11y revenant-backup revenant-bugreport; do
   if [ -f "/usr/local/bin/$bin_name" ]; then
     cp -f "/usr/local/bin/$bin_name" "$OTA_BACKUP_DIR/$bin_name"
   else
@@ -312,7 +312,7 @@ if [ -f /usr/share/applications/revenant-security.desktop ]; then
 else
   touch "$OTA_BACKUP_DIR/absent_security_desktop"
 fi
-for doc_name in 09-BUGALUGS-ONLINE.md 10-BETA-ROADMAP.md 11-PACKS.md 12-FIRST-RUN.md 13-ELECTRONICS-BENCH.md 14-HEALTH-AND-SECURITY.md; do
+for doc_name in 09-BUGALUGS-ONLINE.md 10-BETA-ROADMAP.md 11-PACKS.md 12-FIRST-RUN.md 13-ELECTRONICS-BENCH.md 14-HEALTH-AND-SECURITY.md 15-FIELD-TOOLS.md 16-ACCESSIBILITY.md 17-BACKUP-AND-RESCUE.md; do
   if [ -f "/usr/local/share/doc/revenant-os/$doc_name" ]; then
     cp -f "/usr/local/share/doc/revenant-os/$doc_name" "$OTA_BACKUP_DIR/$doc_name"
   else
@@ -2477,6 +2477,7 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
         '/cloud', '/cloud start', '/cloud stop', '/cloud free', '/cloud models', '/cloud model', '/cloud config', '/local',
         '/bugalugs', '/bugalugs status', '/bugalugs outbox',
         '/health', '/security', '/security leaves', '/models', '/models list', '/models benchmark',
+    '/field', '/a11y', '/backup', '/bugreport',
         '/packs', '/packs list', '/packs status', '/wizard',
         '/bench', '/bench status', '/bench help', '/ohms', '/resistor', '/smd', '/cap', '/divider', '/led', '/trace',
         '/serial', '/usb', '/part', '/chip', '/component', '/pinout', '/smdmark',
@@ -3202,6 +3203,36 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
                 res = subprocess.run([mod_bin, *sub_args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=35)
                 print(f"\n{CYAN}{res.stdout.strip()}{RESET}\n")
             continue
+        elif cmd_lower in ('/field', '/a11y', '/backup', '/bugreport') or any(cmd_lower.startswith(p + ' ') for p in ('/field', '/a11y', '/backup', '/bugreport')):
+            cmd_head = cmd_lower.split()[0]
+            tool_map = {
+                '/field': 'revenant-field',
+                '/a11y': 'revenant-a11y',
+                '/backup': 'revenant-backup',
+                '/bugreport': 'revenant-bugreport',
+            }
+            tool_name = tool_map[cmd_head]
+            tool_bin = f"/usr/local/bin/{tool_name}" if os.path.exists(f"/usr/local/bin/{tool_name}") else shutil.which(tool_name)
+            if not tool_bin:
+                print(f"\n{YELLOW}[!] {tool_name} is not installed yet. Run 'sudo revenant-update' to install it.{RESET}\n")
+                continue
+            raw_arg = user_input[len(cmd_head):].strip()
+            try:
+                sub_args = shlex.split(raw_arg) if raw_arg else (['--help'] if cmd_head != '/bugreport' else [])
+            except ValueError as e:
+                print(f"\n{RED}[!] Invalid arguments: {e}{RESET}\n")
+                continue
+            interactive_sub = (
+                (cmd_head == '/field' and sub_args and sub_args[0] in ('torch', 'maps') and ('download' in sub_args or 'torch' in sub_args))
+                or (cmd_head == '/backup' and sub_args and sub_args[0] in ('usb', 'image'))
+                or (cmd_head == '/bugreport' and '--preview' not in sub_args)
+            )
+            if interactive_sub:
+                subprocess.run([tool_bin, *sub_args])
+            else:
+                res = subprocess.run([tool_bin, *sub_args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
+                print(f"\n{CYAN}{res.stdout.strip()}{RESET}\n")
+            continue
         elif cmd_lower == '/diag':
             sweep = run_hardware_sweep()
             print(f"\n{CYAN}{BOLD}Toughbook Hardware & Serial Sweep:{RESET}\n{sweep}\n")
@@ -3331,6 +3362,10 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             print(f"  {BOLD}/bugalugs [status|outbox]{RESET} Open Bugalugs Online (Muse), check status, or open outbox")
             print(f"  {BOLD}/security [leaves|wipe]{RESET} Security & privacy dashboard / what leaves this machine")
             print(f"  {BOLD}/models [list|benchmark|use]{RESET} Local GGUF model manager & tok/s benchmark")
+            print(f"  {BOLD}/field [maps|gps|grid|torch|firstaid|solar|power]{RESET} Offline field & navigation tools")
+            print(f"  {BOLD}/a11y [status|on|off]{RESET}         Accessibility toggles (large text, contrast, Orca, font)")
+            print(f"  {BOLD}/backup [usb|rescue-info|image]{RESET} Verified USB backup & read-only rescue tools")
+            print(f"  {BOLD}/bugreport [--preview]{RESET}        Generate sanitised diagnostic bundle (preview before save)")
             print(f"  {BOLD}/packs [cmd]{RESET}      Manage optional role packs (list, info, status, install)")
             print(f"  {BOLD}/wizard{RESET}           Rerun the Revenant First-Run Setup Wizard")
             print(f"  {BOLD}/bench [status|help]{RESET} Enter interactive Bench Mode (bench>) or check status")
@@ -3576,6 +3611,10 @@ sync_bugalugs_asset "tools/revenant-health" "/usr/local/bin/revenant-health" "07
 sync_bugalugs_asset "tools/revenant-security" "/usr/local/bin/revenant-security" "0755"
 sync_bugalugs_asset "tools/revenant-models" "/usr/local/bin/revenant-models" "0755"
 sync_bugalugs_asset "tools/bugalugs-handoff-init" "/usr/local/bin/bugalugs-handoff-init" "0755"
+sync_bugalugs_asset "tools/revenant-field" "/usr/local/bin/revenant-field" "0755"
+sync_bugalugs_asset "tools/revenant-a11y" "/usr/local/bin/revenant-a11y" "0755"
+sync_bugalugs_asset "tools/revenant-backup" "/usr/local/bin/revenant-backup" "0755"
+sync_bugalugs_asset "tools/revenant-bugreport" "/usr/local/bin/revenant-bugreport" "0755"
 sync_bugalugs_asset "packs/electronics/parts_db.json" "/usr/share/revenant/electronics/parts_db.json" "0644"
 sync_bugalugs_asset "packs/electronics/parts_db.json" "/usr/share/revenant/packs/electronics/parts_db.json" "0644"
 sync_bugalugs_asset "tools/bugalugs-offline.html" "/usr/share/revenant/bugalugs-offline.html" "0644"
@@ -3585,10 +3624,10 @@ sync_bugalugs_asset "tools/revenant-security.desktop" "/usr/share/applications/r
 sync_bugalugs_asset "tools/revenant-first-run.desktop" "/usr/share/applications/revenant-first-run.desktop" "0644"
 sync_bugalugs_asset "tools/revenant-first-run-autostart.desktop" "/etc/xdg/autostart/revenant-first-run.desktop" "0644"
 sync_bugalugs_asset "packs/checksums.sha256" "/usr/share/revenant/packs/checksums.sha256" "0644"
-for pack_m in ham mechanic electronics sysadmin security; do
+for pack_m in ham mechanic electronics sysadmin security field accessibility rescue; do
   sync_bugalugs_asset "packs/manifests/${pack_m}.json" "/usr/share/revenant/packs/manifests/${pack_m}.json" "0644"
 done
-for doc_name in 09-BUGALUGS-ONLINE.md 10-BETA-ROADMAP.md 11-PACKS.md 12-FIRST-RUN.md 13-ELECTRONICS-BENCH.md 14-HEALTH-AND-SECURITY.md; do
+for doc_name in 09-BUGALUGS-ONLINE.md 10-BETA-ROADMAP.md 11-PACKS.md 12-FIRST-RUN.md 13-ELECTRONICS-BENCH.md 14-HEALTH-AND-SECURITY.md 15-FIELD-TOOLS.md 16-ACCESSIBILITY.md 17-BACKUP-AND-RESCUE.md; do
   sync_bugalugs_asset "docs/${doc_name}" "/usr/local/share/doc/revenant-os/${doc_name}" "0644"
 done
 if [ -x /usr/local/bin/bugalugs-handoff-init ]; then

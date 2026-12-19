@@ -164,6 +164,9 @@ Explore our dedicated documentation in the [`docs/`](./docs) directory:
 - [**12: First-Run Setup Wizard (`revenant-first-run`)**](./docs/12-FIRST-RUN.md) - Keyboard-only first-login setup, RAM-aware model choice, privacy, and accessibility options.
 - [**13: Electronics Bench Suite (`revenant-bench`)**](./docs/13-ELECTRONICS-BENCH.md) - Deterministic calculators, serial/USB tools, curated component & SMD lookup, formulas reference, PDF datasheet indexer, and bench notes.
 - [**14: Health, Security, Model Manager & Bugalugs Handoff**](./docs/14-HEALTH-AND-SECURITY.md) - Hardware health dashboard (`/health`), security & privacy (`/security`), local model manager (`/models`), and manual Bugalugs handoff folders (`/bugalugs outbox`).
+- [**15: Field & Navigation Tools**](./docs/15-FIELD-TOOLS.md) - Offline OpenStreetMap extracts (`viking`), live GPS (`gpsd`), Maidenhead grid/bearing, torch/SOS, first-aid reference, solar estimator, and field power mode (`/field`).
+- [**16: Accessibility & Assistive Suite**](./docs/16-ACCESSIBILITY.md) - Large text, high contrast, Orca screen reader, OpenDyslexic font, sticky/slow keys, and reversible toggles (`/a11y`).
+- [**17: Backup, Rescue & Sanitised Bug Reports**](./docs/17-BACKUP-AND-RESCUE.md) - Verified USB backup with restore instructions, read-only rescue inventory, and sanitised bug-report previews (`/backup`, `/bugreport`).
 
 ---
 

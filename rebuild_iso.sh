@@ -1897,6 +1897,7 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
         '/cloud', '/cloud start', '/cloud stop', '/cloud free', '/cloud models', '/cloud model', '/cloud config', '/local',
         '/bugalugs', '/bugalugs status', '/bugalugs outbox',
         '/health', '/security', '/security leaves', '/models', '/models list', '/models benchmark',
+    '/field', '/a11y', '/backup', '/bugreport',
         '/packs', '/packs list', '/packs status', '/wizard',
         '/bench', '/bench status', '/bench help', '/ohms', '/resistor', '/smd', '/cap', '/divider', '/led', '/trace',
         '/serial', '/usb', '/part', '/chip', '/component', '/pinout', '/smdmark',
@@ -2622,6 +2623,36 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
                 res = subprocess.run([mod_bin, *sub_args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=35)
                 print(f"\n{CYAN}{res.stdout.strip()}{RESET}\n")
             continue
+        elif cmd_lower in ('/field', '/a11y', '/backup', '/bugreport') or any(cmd_lower.startswith(p + ' ') for p in ('/field', '/a11y', '/backup', '/bugreport')):
+            cmd_head = cmd_lower.split()[0]
+            tool_map = {
+                '/field': 'revenant-field',
+                '/a11y': 'revenant-a11y',
+                '/backup': 'revenant-backup',
+                '/bugreport': 'revenant-bugreport',
+            }
+            tool_name = tool_map[cmd_head]
+            tool_bin = f"/usr/local/bin/{tool_name}" if os.path.exists(f"/usr/local/bin/{tool_name}") else shutil.which(tool_name)
+            if not tool_bin:
+                print(f"\n{YELLOW}[!] {tool_name} is not installed yet. Run 'sudo revenant-update' to install it.{RESET}\n")
+                continue
+            raw_arg = user_input[len(cmd_head):].strip()
+            try:
+                sub_args = shlex.split(raw_arg) if raw_arg else (['--help'] if cmd_head != '/bugreport' else [])
+            except ValueError as e:
+                print(f"\n{RED}[!] Invalid arguments: {e}{RESET}\n")
+                continue
+            interactive_sub = (
+                (cmd_head == '/field' and sub_args and sub_args[0] in ('torch', 'maps') and ('download' in sub_args or 'torch' in sub_args))
+                or (cmd_head == '/backup' and sub_args and sub_args[0] in ('usb', 'image'))
+                or (cmd_head == '/bugreport' and '--preview' not in sub_args)
+            )
+            if interactive_sub:
+                subprocess.run([tool_bin, *sub_args])
+            else:
+                res = subprocess.run([tool_bin, *sub_args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
+                print(f"\n{CYAN}{res.stdout.strip()}{RESET}\n")
+            continue
         elif cmd_lower == '/diag':
             sweep = run_hardware_sweep()
             print(f"\n{CYAN}{BOLD}Toughbook Hardware & Serial Sweep:{RESET}\n{sweep}\n")
@@ -2751,6 +2782,10 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             print(f"  {BOLD}/bugalugs [status|outbox]{RESET} Open Bugalugs Online (Muse), check status, or open outbox")
             print(f"  {BOLD}/security [leaves|wipe]{RESET} Security & privacy dashboard / what leaves this machine")
             print(f"  {BOLD}/models [list|benchmark|use]{RESET} Local GGUF model manager & tok/s benchmark")
+            print(f"  {BOLD}/field [maps|gps|grid|torch|firstaid|solar|power]{RESET} Offline field & navigation tools")
+            print(f"  {BOLD}/a11y [status|on|off]{RESET}         Accessibility toggles (large text, contrast, Orca, font)")
+            print(f"  {BOLD}/backup [usb|rescue-info|image]{RESET} Verified USB backup & read-only rescue tools")
+            print(f"  {BOLD}/bugreport [--preview]{RESET}        Generate sanitised diagnostic bundle (preview before save)")
             print(f"  {BOLD}/packs [cmd]{RESET}      Manage optional role packs (list, info, status, install)")
             print(f"  {BOLD}/wizard{RESET}           Rerun the Revenant First-Run Setup Wizard")
             print(f"  {BOLD}/bench [status|help]{RESET} Enter interactive Bench Mode (bench>) or check status")
@@ -3120,7 +3155,7 @@ if [ -f "$SCRIPT_DIR/tools/revenant-bench" ]; then
   cp -f "$SCRIPT_DIR/tools/revenant-bench" "$PATCH_ROOT/usr/local/bin/revenant-bench"
   chmod +x "$PATCH_ROOT/usr/local/bin/revenant-bench"
 fi
-for p3a_tool in revenant-health revenant-security revenant-models bugalugs-handoff-init; do
+for p3a_tool in revenant-health revenant-security revenant-models bugalugs-handoff-init revenant-field revenant-a11y revenant-backup revenant-bugreport; do
   if [ -f "$SCRIPT_DIR/tools/$p3a_tool" ]; then
     cp -f "$SCRIPT_DIR/tools/$p3a_tool" "$PATCH_ROOT/usr/local/bin/$p3a_tool"
     chmod +x "$PATCH_ROOT/usr/local/bin/$p3a_tool"
@@ -3536,7 +3571,7 @@ fi
 if [ -f "$SCRIPT_DIR/docs/09-BUGALUGS-ONLINE.md" ]; then
   cp -f "$SCRIPT_DIR/docs/09-BUGALUGS-ONLINE.md" "$PATCH_ROOT/usr/local/share/doc/revenant-os/" 2>/dev/null || true
 fi
-for doc_name in 10-BETA-ROADMAP.md 11-PACKS.md 12-FIRST-RUN.md 13-ELECTRONICS-BENCH.md 14-HEALTH-AND-SECURITY.md; do
+for doc_name in 10-BETA-ROADMAP.md 11-PACKS.md 12-FIRST-RUN.md 13-ELECTRONICS-BENCH.md 14-HEALTH-AND-SECURITY.md 15-FIELD-TOOLS.md 16-ACCESSIBILITY.md 17-BACKUP-AND-RESCUE.md; do
   if [ -f "$SCRIPT_DIR/docs/$doc_name" ]; then
     cp -f "$SCRIPT_DIR/docs/$doc_name" "$PATCH_ROOT/usr/local/share/doc/revenant-os/" 2>/dev/null || true
   fi

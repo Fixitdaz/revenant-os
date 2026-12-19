@@ -1,0 +1,266 @@
+#!/usr/bin/env python3
+"""Revenant OS Backup Wizard & Rescue Tool Helper.
+
+Author: fixitdaztv
+Date: 2026-12-19
+
+Provides:
+- usb: Verified backup of user documents, bench notes, datasheets, and Revenant config to USB
+       with SHA256SUMS.txt verification and RESTORE-INSTRUCTIONS.txt written to the stick.
+- rescue-info: Read-only inventory of disks, SMART capability, and rescue pack tools.
+- image: Read-only-source disk/file imaging using ddrescue or dd with explicit target confirmation.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+
+DEFAULT_BACKUP_GROUPS: Dict[str, List[Path]] = {
+    "documents": [Path.home() / "Documents"],
+    "notes": [Path.home() / ".local" / "share" / "revenant" / "notes"],
+    "datasheets": [Path.home() / ".local" / "share" / "revenant" / "datasheets"],
+    "config": [Path.home() / ".config" / "revenant"],
+    "handoff": [Path.home() / "Bugalugs-Outbox", Path.home() / "Bugalugs-Inbox"],
+}
+
+RESTORE_INSTRUCTIONS = """REVENANT OS BACKUP RESTORE INSTRUCTIONS
+=======================================
+
+This folder contains a SHA-256 verified backup created by revenant-backup.
+
+1. Verify integrity before restoring:
+   cd "<this-backup-folder>"
+   sha256sum -c SHA256SUMS.txt
+
+2. Restore specific folders into your home directory:
+   - Documents:     cp -a documents/. ~/Documents/
+   - Bench notes:   mkdir -p ~/.local/share/revenant/notes && cp -a notes/. ~/.local/share/revenant/notes/
+   - Datasheets:    mkdir -p ~/.local/share/revenant/datasheets && cp -a datasheets/. ~/.local/share/revenant/datasheets/
+   - Config:        mkdir -p ~/.config/revenant && cp -a config/. ~/.config/revenant/
+   - Handoff files: cp -a handoff/* ~/
+
+3. If you copied onto a fresh Toughbook install, rerun:
+   revenant-first-run
+"""
+
+
+def find_usb_mounts() -> List[Path]:
+    """Discover likely mounted removable media directories."""
+    candidates: List[Path] = []
+    for base in (Path("/media"), Path("/run/media"), Path("/mnt")):
+        if not base.exists():
+            continue
+        for child in base.iterdir():
+            if child.is_dir():
+                if base.name in ("media",) and child.name == os.environ.get("USER", ""):
+                    for sub in child.iterdir():
+                        if sub.is_dir() and os.path.ismount(sub):
+                            candidates.append(sub)
+                elif os.path.ismount(child):
+                    candidates.append(child)
+    return candidates
+
+
+def compute_group_size(paths: List[Path]) -> Tuple[int, List[Path]]:
+    total = 0
+    existing: List[Path] = []
+    for p in paths:
+        if not p.exists():
+            continue
+        existing.append(p)
+        if p.is_file():
+            total += p.stat().st_size
+        else:
+            for root, _dirs, files in os.walk(p):
+                for fn in files:
+                    fp = Path(root) / fn
+                    if fp.is_file() and not fp.is_symlink():
+                        total += fp.stat().st_size
+    return total, existing
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def cmd_usb(args: argparse.Namespace) -> int:
+    groups = [g.strip() for g in args.include.split(",") if g.strip()]
+    invalid = [g for g in groups if g not in DEFAULT_BACKUP_GROUPS]
+    if invalid:
+        print(f"Unknown backup group(s): {', '.join(invalid)}. Valid: {', '.join(DEFAULT_BACKUP_GROUPS.keys())}", file=sys.stderr)
+        return 1
+
+    target_root: Optional[Path] = Path(args.target).expanduser() if args.target else None
+    if target_root is None:
+        mounts = find_usb_mounts()
+        if not mounts:
+            print("No mounted USB drive found under /media, /run/media, or /mnt.", file=sys.stderr)
+            print("Plug in a USB stick or pass --target /path/to/usb.", file=sys.stderr)
+            return 1
+        target_root = mounts[0]
+
+    if not target_root.exists() or not target_root.is_dir():
+        print(f"Target directory does not exist: {target_root}", file=sys.stderr)
+        return 1
+
+    total_bytes = 0
+    plan: Dict[str, List[Path]] = {}
+    for g in groups:
+        sz, existing = compute_group_size(DEFAULT_BACKUP_GROUPS[g])
+        total_bytes += sz
+        plan[g] = existing
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    dest_dir = target_root / f"revenant-backup-{stamp}"
+    usage = shutil.disk_usage(target_root)
+
+    print("USB Backup Plan:")
+    print(f"  Destination: {dest_dir}")
+    print(f"  Groups:      {', '.join(groups)}")
+    print(f"  Backup size: {total_bytes / (1024 * 1024):.2f} MB ({total_bytes} bytes)")
+    print(f"  Target free: {usage.free / (1024 * 1024):.2f} MB")
+
+    if usage.free < total_bytes + 1024 * 1024:
+        print("Insufficient free space on target drive.", file=sys.stderr)
+        return 2
+
+    if not args.yes:
+        ans = input(f"Type '{target_root.name}' to start backup and verification: ").strip()
+        if ans != target_root.name:
+            print("Backup cancelled.")
+            return 0
+
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    checksum_lines: List[str] = []
+
+    for g, paths in plan.items():
+        g_dir = dest_dir / g
+        g_dir.mkdir(parents=True, exist_ok=True)
+        for src in paths:
+            out_sub = g_dir / src.name
+            if src.is_file():
+                shutil.copy2(src, out_sub)
+                rel = out_sub.relative_to(dest_dir).as_posix()
+                checksum_lines.append(f"{sha256_file(out_sub)}  {rel}")
+            else:
+                for root, _dirs, files in os.walk(src):
+                    rel_root = Path(root).relative_to(src)
+                    (out_sub / rel_root).mkdir(parents=True, exist_ok=True)
+                    for fn in files:
+                        sfile = Path(root) / fn
+                        if sfile.is_file() and not sfile.is_symlink():
+                            dfile = out_sub / rel_root / fn
+                            shutil.copy2(sfile, dfile)
+                            rel = dfile.relative_to(dest_dir).as_posix()
+                            checksum_lines.append(f"{sha256_file(dfile)}  {rel}")
+
+    sums_file = dest_dir / "SHA256SUMS.txt"
+    sums_file.write_text("\n".join(checksum_lines) + ("\n" if checksum_lines else ""), encoding="utf-8")
+    restore_file = dest_dir / "RESTORE-INSTRUCTIONS.txt"
+    restore_file.write_text(RESTORE_INSTRUCTIONS, encoding="utf-8")
+
+    # Verify every written file against SHA256SUMS.txt
+    verified = 0
+    for line in checksum_lines:
+        expected, rel_path = line.split("  ", 1)
+        actual = sha256_file(dest_dir / rel_path)
+        if actual != expected:
+            print(f"Verification FAILED for {rel_path}!", file=sys.stderr)
+            return 3
+        verified += 1
+
+    print(f"Backup complete and verified ({verified} file(s) checked).")
+    print(f"Restore instructions written to: {restore_file}")
+    return 0
+
+
+def cmd_rescue_info(_args: argparse.Namespace) -> int:
+    print("Revenant Rescue & Recovery Inventory (Read-Only):")
+    for tool, desc in (
+        ("testdisk", "Partition recovery (TestDisk)"),
+        ("photorec", "File carving recovery (PhotoRec)"),
+        ("ddrescue", "GNU ddrescue fault-tolerant imaging"),
+        ("smartctl", "SMART disk health diagnostics"),
+        ("partclone.ext4", "Filesystem-aware imaging (partclone)"),
+    ):
+        print(f"  {tool:<16} {'installed' if shutil.which(tool) else 'not installed (rescue pack)'} - {desc}")
+
+    if shutil.which("lsblk"):
+        print("\nBlock Devices:")
+        res = subprocess.run(
+            ["lsblk", "-o", "NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT,MODEL"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        print(res.stdout.rstrip())
+    return 0
+
+
+def cmd_image(args: argparse.Namespace) -> int:
+    src = Path(args.source)
+    dst = Path(args.dest)
+    if not src.exists():
+        print(f"Source does not exist: {src}", file=sys.stderr)
+        return 1
+    if str(dst).startswith("/dev/") and not args.allow_block_write:
+        print("Refusing to write directly to a block device without --allow-block-write.", file=sys.stderr)
+        return 2
+    if not args.yes:
+        ans = input(f"Imaging {src} -> {dst}. Type '{dst.name}' to confirm: ").strip()
+        if ans != dst.name:
+            print("Imaging cancelled.")
+            return 0
+
+    if shutil.which("ddrescue"):
+        log_file = dst.with_suffix(".mapfile")
+        cmd = ["ddrescue", "-d", "-r1", str(src), str(dst), str(log_file)]
+    else:
+        cmd = ["dd", f"if={src}", f"of={dst}", "bs=4M", "conv=noerror,sync", "status=progress"]
+    print("Running:", " ".join(cmd))
+    res = subprocess.run(cmd, check=False)
+    return res.returncode
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    p = argparse.ArgumentParser(prog="revenant-backup", description="Revenant OS USB Backup & Rescue Helper")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    pu = sub.add_parser("usb", help="Back up user data to a USB drive with SHA-256 verification")
+    pu.add_argument("--target", help="Target directory (auto-detects USB mount if omitted)")
+    pu.add_argument("--include", default="documents,notes,datasheets,config,handoff", help="Comma-separated groups")
+    pu.add_argument("--yes", action="store_true", help="Skip interactive confirmation")
+
+    sub.add_parser("rescue-info", help="Read-only inventory of rescue tools and block devices")
+
+    pi = sub.add_parser("image", help="Create a forensic/rescue image from a read-only source")
+    pi.add_argument("source")
+    pi.add_argument("dest")
+    pi.add_argument("--yes", action="store_true")
+    pi.add_argument("--allow-block-write", action="store_true")
+
+    args = p.parse_args(argv)
+    if args.cmd == "usb":
+        return cmd_usb(args)
+    if args.cmd == "rescue-info":
+        return cmd_rescue_info(args)
+    if args.cmd == "image":
+        return cmd_image(args)
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

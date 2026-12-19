@@ -301,8 +301,9 @@ def run_terminal_wizard(state, start_step=0):
         elif step == 7:
             print("\n[Step 8/9] Accessibility Options:")
             print("  Available now: XFCE large text (DPI 120), high contrast theme, voice-first mode.")
-            print("  Note: Orca screen reader and dyslexia-friendly fonts are NOT in the base ISO.")
-            print("  They will arrive in the optional Phase 3 Accessibility pack.")
+            print("  Optional Accessibility pack (~12 MB DL / ~58 MB disk):")
+            print("    Adds Orca screen reader, OpenDyslexic font, speech-dispatcher, espeak-ng, and xkbset.")
+            print("    Install later with: sudo revenant-packs install accessibility")
             a11y = state.get("accessibility", {})
             a11y["large_text"] = ask("Enable XFCE large text? [y/N]: ", "n").lower() in ("y", "yes")
             a11y["high_contrast"] = ask("Enable high contrast theme? [y/N]: ", "n").lower() in ("y", "yes")
@@ -485,7 +486,7 @@ def run_gtk_wizard(state, start_step=0):
     cb_hc.set_active(bool(a11y.get("high_contrast")))
     cb_vf.set_active(bool(a11y.get("voice_first")))
     l7_note = Gtk.Label(
-        label="Note: Orca screen reader and dyslexia-friendly fonts are not in the base ISO. They arrive in the Phase 3 Accessibility pack.",
+        label="Optional Accessibility pack (~12 MB DL / ~58 MB disk) adds Orca, OpenDyslexic font, and sticky/slow keys via: sudo revenant-packs install accessibility",
         xalign=0.0,
     )
     l7_note.set_line_wrap(True)

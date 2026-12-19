@@ -1,0 +1,24 @@
+{
+  "name": "field",
+  "display_name": "Offline Field & Navigation Suite",
+  "description": "Offline OpenStreetMap viewer (Viking), GPS daemon and clients (gpsd), Maidenhead grid, torch/SOS strobe, first-aid reference, and field power mode.",
+  "version": "1.0.0",
+  "role": "Field",
+  "download_size_mb": 5,
+  "installed_size_mb": 11,
+  "apt_packages": [
+    "viking",
+    "gpsd",
+    "gpsd-clients"
+  ],
+  "user_groups": [
+    "dialout"
+  ],
+  "files": [],
+  "skills": [],
+  "desktop_entries": [],
+  "post_install_checks": [
+    "command -v revenant-field >/dev/null 2>&1",
+    "command -v viking >/dev/null 2>&1 || true"
+  ]
+}

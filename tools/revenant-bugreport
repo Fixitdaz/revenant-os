@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Revenant OS Sanitised Bug-Report Bundle Generator.
+
+Author: fixitdaztv
+Date: 2026-12-19
+
+Collects system diagnostics, pack state, and recent update logs, strips:
+- Usernames and $HOME / /home/<user> paths
+- Non-loopback IPv4 addresses
+- Bearer tokens, API keys, passwords, cookies, and secret query/config values
+- Never reads personal files (Documents, Desktop, SSH keys, browser cookies)
+
+Always previews exact contents before saving and never transmits anything automatically.
+"""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import List, Optional
+
+
+IPV4_RE = re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\b")
+HOME_PATH_RE = re.compile(r"/home/[A-Za-z0-9._-]+")
+BEARER_RE = re.compile(r"(Bearer\s+)[A-Za-z0-9._\-+/=]{8,}", re.IGNORECASE)
+APIKEY_RE = re.compile(r"\b(sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{10,}|xoxb-[A-Za-z0-9-]{10,})\b")
+SECRET_KV_RE = re.compile(
+    r"((?:token|cookie|password|passwd|secret|api_key|apikey|authorization)\s*[:=]\s*)([^\s,;'\"]+)",
+    re.IGNORECASE,
+)
+
+
+def sanitise_text(text: str, extra_usernames: Optional[List[str]] = None) -> str:
+    """Strip personal identifiers, paths, IPs, tokens, and secrets from diagnostic text."""
+    out = text
+    home_str = str(Path.home())
+    if home_str and home_str != "/":
+        out = out.replace(home_str, "/home/<USER>")
+    out = HOME_PATH_RE.sub("/home/<USER>", out)
+
+    usernames = {getpass.getuser(), os.environ.get("USER", ""), os.environ.get("LOGNAME", "")}
+    if extra_usernames:
+        usernames.update(extra_usernames)
+    for uname in sorted((u for u in usernames if u and len(u) >= 3), key=len, reverse=True):
+        out = re.sub(rf"\b{re.escape(uname)}\b", "<USER>", out)
+
+    def _replace_ip(match: re.Match[str]) -> str:
+        ip = match.group(0)
+        if ip in ("127.0.0.1", "0.0.0.0", "255.255.255.255"):
+            return ip
+        return "<IP_REDACTED>"
+
+    out = IPV4_RE.sub(_replace_ip, out)
+    out = BEARER_RE.sub(r"\1<TOKEN_REDACTED>", out)
+    out = APIKEY_RE.sub("<KEY_REDACTED>", out)
+    out = SECRET_KV_RE.sub(r"\1<SECRET_REDACTED>", out)
+    return out
+
+
+def _safe_cmd(cmd: List[str], timeout_s: int = 5) -> str:
+    if not shutil.which(cmd[0]):
+        return f"({cmd[0]} not installed)"
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s, check=False)
+        return (res.stdout + res.stderr).strip() or "(no output)"
+    except Exception as exc:
+        return f"(error running {cmd[0]}: {exc})"
+
+
+def build_sanitised_report() -> str:
+    sections: List[str] = []
+    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%SZ")
+    sections.append(f"REVENANT OS SANITISED BUG REPORT\nGenerated: {stamp}\nNote: Personal usernames, home paths, IP addresses, tokens, and cookies are stripped.\n")
+
+    # Version info
+    for vpath in (Path("/usr/share/revenant/version.json"), Path("version.json")):
+        if vpath.exists():
+            sections.append(f"## Version ({vpath})\n{vpath.read_text(encoding='utf-8').strip()}")
+            break
+
+    # System summary
+    sys_info = (
+        f"OS: {platform.system()} {platform.release()} ({platform.machine()})\n"
+        f"Python: {platform.python_version()}\n"
+    )
+    sections.append("## System\n" + sys_info.strip())
+
+    # Pack status
+    if shutil.which("revenant-packs"):
+        sections.append("## Packs\n" + _safe_cmd(["revenant-packs", "status"]))
+    else:
+        state_dir = Path("/var/lib/revenant/packs")
+        if state_dir.exists():
+            installed = [p.stem for p in state_dir.glob("*.json")]
+            sections.append("## Packs\nInstalled state files: " + (", ".join(installed) or "none"))
+
+    # Recent OTA log (last 40 lines)
+    ota_log = Path("/var/log/revenant-update.log")
+    if ota_log.exists():
+        lines = ota_log.read_text(encoding="utf-8", errors="replace").splitlines()[-40:]
+        sections.append("## Recent OTA Log (tail 40)\n" + "\n".join(lines))
+
+    # Hardware & service state
+    if shutil.which("revenant-health"):
+        sections.append("## Hardware Health\n" + _safe_cmd(["revenant-health"]))
+    else:
+        sections.append("## Memory\n" + _safe_cmd(["free", "-h"]))
+        sections.append("## Disk\n" + _safe_cmd(["df", "-h", "/"]))
+
+    raw = "\n\n".join(sections) + "\n"
+    return sanitise_text(raw)
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    p = argparse.ArgumentParser(prog="revenant-bugreport", description="Generate a sanitised Revenant OS bug-report bundle")
+    p.add_argument("--out", help="Output file path (default: ~/revenant-bugreport-<timestamp>.txt)")
+    p.add_argument("--preview", action="store_true", help="Print the sanitised report to stdout and exit without saving")
+    p.add_argument("--yes", action="store_true", help="Save after showing summary without interactive prompt")
+    args = p.parse_args(argv)
+
+    report = build_sanitised_report()
+    print("=== EXACT SANITISED BUG-REPORT CONTENTS ===")
+    print(report)
+    print("=== END OF REPORT PREVIEW ===")
+
+    if args.preview:
+        return 0
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    out_path = Path(args.out).expanduser() if args.out else (Path.home() / f"revenant-bugreport-{stamp}.txt")
+
+    if not args.yes:
+        ans = input(f"Save this sanitised report to {out_path}? [y/N]: ").strip().lower()
+        if ans not in ("y", "yes"):
+            print("Report discarded (not saved).")
+            return 0
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(report, encoding="utf-8")
+    print(f"Saved sanitised bug report to: {out_path}")
+    print("Nothing was transmitted automatically.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,603 @@
+#!/usr/bin/env python3
+"""Revenant OS Offline Field & Navigation Suite.
+
+Author: fixitdaztv
+Date: 2026-12-19
+
+Provides deterministic, offline-first field tools:
+- Regional OpenStreetMap map management (size preview, SHA-256 verification, Viking launcher)
+- Live GPS status via gpsd/gpspipe (honest unavailable state, never stale)
+- Maidenhead grid locator, distance, and bearing (shared math with ham tools)
+- Full-screen GTK3 torch and SOS strobe with immediate Esc/q/Stop exit
+- Plain offline first-aid reference with disclaimers and country emergency numbers
+- Deterministic solar charge and battery runtime estimator
+- Field power-save and restore helper
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import shutil
+import subprocess
+import sys
+import urllib.request
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+
+MAPS_DIR = Path.home() / ".local" / "share" / "revenant" / "maps"
+POWER_STATE_FILE = Path.home() / ".config" / "revenant" / "field-power-state.json"
+
+# Curated regional OpenStreetMap extracts (Geofabrik .osm.pbf with .sha256 sidecars).
+# Download sizes are shown honestly before any download starts.
+REGIONAL_MAPS: Dict[str, Dict[str, Any]] = {
+    "great-britain": {
+        "name": "Great Britain (England, Scotland, Wales)",
+        "download_mb": 1650,
+        "installed_mb": 1650,
+        "url": "https://download.geofabrik.de/europe/great-britain-latest.osm.pbf",
+        "sha256_url": "https://download.geofabrik.de/europe/great-britain-latest.osm.pbf.sha256",
+    },
+    "ireland": {
+        "name": "Ireland and Northern Ireland",
+        "download_mb": 180,
+        "installed_mb": 180,
+        "url": "https://download.geofabrik.de/europe/ireland-and-northern-ireland-latest.osm.pbf",
+        "sha256_url": "https://download.geofabrik.de/europe/ireland-and-northern-ireland-latest.osm.pbf.sha256",
+    },
+    "wales": {
+        "name": "Wales (Regional Extract)",
+        "download_mb": 115,
+        "installed_mb": 115,
+        "url": "https://download.geofabrik.de/europe/united-kingdom/wales-latest.osm.pbf",
+        "sha256_url": "https://download.geofabrik.de/europe/united-kingdom/wales-latest.osm.pbf.sha256",
+    },
+    "scotland": {
+        "name": "Scotland (Regional Extract)",
+        "download_mb": 210,
+        "installed_mb": 210,
+        "url": "https://download.geofabrik.de/europe/united-kingdom/scotland-latest.osm.pbf",
+        "sha256_url": "https://download.geofabrik.de/europe/united-kingdom/scotland-latest.osm.pbf.sha256",
+    },
+    "luxembourg": {
+        "name": "Luxembourg (Small Test Extract)",
+        "download_mb": 38,
+        "installed_mb": 38,
+        "url": "https://download.geofabrik.de/europe/luxembourg-latest.osm.pbf",
+        "sha256_url": "https://download.geofabrik.de/europe/luxembourg-latest.osm.pbf.sha256",
+    },
+}
+
+EMERGENCY_NUMBERS: List[Tuple[str, str, str]] = [
+    ("United Kingdom", "999 or 112", "Police, Ambulance, Fire, Coastguard, Mountain Rescue"),
+    ("European Union / EEA", "112", "Universal emergency number across EU member states"),
+    ("United States / Canada", "911", "Police, Ambulance, Fire"),
+    ("Australia", "000 (or 112 mobile)", "Police, Ambulance, Fire"),
+    ("New Zealand", "111", "Police, Ambulance, Fire"),
+    ("Japan", "119 (Fire/Amb), 110 (Police)", "English support available in major cities"),
+    ("International Mobile", "112", "Works on most GSM/LTE networks worldwide"),
+]
+
+FIRST_AID_TOPICS: Dict[str, str] = {
+    "bleeding": (
+        "SEVERE BLEEDING\n"
+        "- Call emergency services immediately.\n"
+        "- Apply firm, direct pressure with a clean pad or cloth.\n"
+        "- Do not remove soaked dressings; add another pad on top and keep pressing.\n"
+        "- Raise the injured limb if it does not cause further pain or suspected fracture.\n"
+        "- Watch for shock (pale, cold, clammy skin, fast shallow breathing)."
+    ),
+    "burns": (
+        "BURNS AND SCALDS\n"
+        "- Cool the burn under cool or lukewarm running water for at least 20 minutes.\n"
+        "- Do not use ice, butter, toothpaste, or creams.\n"
+        "- Remove watches or jewellery near the burn only if not stuck to skin.\n"
+        "- Cover loosely with clean cling film or a sterile non-fluffy dressing.\n"
+        "- Seek emergency care for large, deep, chemical, electrical, or airway burns."
+    ),
+    "cpr": (
+        "UNRESPONSIVE AND NOT BREATHING NORMALLY (ADULT CPR)\n"
+        "- Check for danger before approaching.\n"
+        "- Shake shoulders gently and shout to check response.\n"
+        "- Call emergency services (put phone on speaker) and ask someone to fetch an AED.\n"
+        "- Open airway (head tilt, chin lift) and check breathing for up to 10 seconds.\n"
+        "- If not breathing normally: place heel of hand in centre of chest, push hard and fast\n"
+        "  (5 to 6 cm deep, 100 to 120 compressions per minute). Use AED as soon as it arrives."
+    ),
+    "choking": (
+        "CHOKING (ADULT, SEVERE AIRWAY BLOCKAGE)\n"
+        "- If they can cough, encourage coughing.\n"
+        "- If unable to cough, speak, or breathe: give up to 5 sharp back blows between shoulder blades.\n"
+        "- If still blocked, give up to 5 abdominal thrusts (inward and upward above the navel).\n"
+        "- Alternate 5 back blows and 5 abdominal thrusts; call emergency services if not cleared."
+    ),
+    "hypothermia": (
+        "HYPOTHERMIA\n"
+        "- Move the casualty out of wind and rain into shelter.\n"
+        "- Replace wet clothing with dry layers and insulate from the ground.\n"
+        "- Warm the core gradually (blankets, warm sweet drinks only if fully alert).\n"
+        "- Do not use direct high heat or rub limbs. Handle gently; call emergency services\n"
+        "  if drowsy, confused, or shivering has stopped."
+    ),
+    "shock": (
+        "SHOCK (MEDICAL EMERGENCY)\n"
+        "- Call emergency services.\n"
+        "- Treat any obvious cause such as severe bleeding.\n"
+        "- Lay the person down and raise their legs slightly if injuries allow.\n"
+        "- Keep them warm with a coat or blanket; do not give food or drink."
+    ),
+}
+
+
+def latlon_to_maidenhead(lat: float, lon: float, precision: int = 6) -> str:
+    """Convert WGS84 latitude and longitude to a Maidenhead grid locator."""
+    if not (-90.0 <= lat <= 90.0) or not (-180.0 <= lon <= 180.0):
+        raise ValueError("Latitude must be in [-90, 90] and longitude in [-180, 180].")
+    adj_lon = lon + 180.0
+    adj_lat = lat + 90.0
+    field_lon = int(adj_lon // 20)
+    field_lat = int(adj_lat // 10)
+    rem_lon = adj_lon % 20
+    rem_lat = adj_lat % 10
+    sq_lon = int(rem_lon // 2)
+    sq_lat = int(rem_lat // 1)
+    grid = (
+        chr(ord("A") + min(field_lon, 17))
+        + chr(ord("A") + min(field_lat, 17))
+        + str(min(sq_lon, 9))
+        + str(min(sq_lat, 9))
+    )
+    if precision >= 6:
+        sub_lon = int(((rem_lon % 2) / 2.0) * 24)
+        sub_lat = int(((rem_lat % 1) / 1.0) * 24)
+        grid += chr(ord("a") + min(sub_lon, 23)) + chr(ord("a") + min(sub_lat, 23))
+    return grid
+
+
+def maidenhead_to_latlon(locator: str) -> Tuple[float, float]:
+    """Convert a 4- or 6-character Maidenhead grid locator to centre lat/lon."""
+    loc = locator.strip()
+    if len(loc) not in (4, 6):
+        raise ValueError("Maidenhead locator must be 4 or 6 characters (for example IO91 or IO91wm).")
+    lon = -180.0 + (ord(loc[0].upper()) - ord("A")) * 20.0 + int(loc[2]) * 2.0
+    lat = -90.0 + (ord(loc[1].upper()) - ord("A")) * 10.0 + int(loc[3]) * 1.0
+    if len(loc) == 6:
+        lon += (ord(loc[4].lower()) - ord("a") + 0.5) * (2.0 / 24.0)
+        lat += (ord(loc[5].lower()) - ord("a") + 0.5) * (1.0 / 24.0)
+    else:
+        lon += 1.0
+        lat += 0.5
+    return lat, lon
+
+
+def haversine_km_and_bearing(lat1: float, lon1: float, lat2: float, lon2: float) -> Tuple[float, float]:
+    """Return great-circle distance in km and initial bearing in degrees."""
+    r = 6371.0
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    dphi = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dl / 2) ** 2
+    dist_km = 2 * r * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+    y = math.sin(dl) * math.cos(phi2)
+    x = math.cos(phi1) * math.sin(phi2) - math.sin(phi1) * math.cos(phi2) * math.cos(dl)
+    bearing = (math.degrees(math.atan2(y, x)) + 360.0) % 360.0
+    return dist_km, bearing
+
+
+def estimate_solar_and_battery(
+    panel_watts: float,
+    sun_hours: float,
+    battery_wh: float,
+    load_watts: float = 25.0,
+) -> Dict[str, Any]:
+    """Deterministic solar generation and Toughbook battery runtime calculation."""
+    if panel_watts < 0 or sun_hours < 0 or battery_wh <= 0 or load_watts <= 0:
+        raise ValueError("Panel watts and sun hours must be >= 0; battery Wh and load watts must be > 0.")
+    panel_derate = 0.75  # Real-world cloud, angle, temperature, and MPPT loss
+    dc_efficiency = 0.85  # Inverter / DC-DC converter loss
+    daily_harvest_wh = panel_watts * sun_hours * panel_derate
+    usable_battery_wh = battery_wh * dc_efficiency
+    runtime_hours = usable_battery_wh / load_watts
+    net_daily_wh = daily_harvest_wh - (load_watts * 8.0)
+    return {
+        "panel_watts": panel_watts,
+        "sun_hours": sun_hours,
+        "battery_wh": battery_wh,
+        "load_watts": load_watts,
+        "panel_derate": panel_derate,
+        "dc_efficiency": dc_efficiency,
+        "daily_harvest_wh": round(daily_harvest_wh, 2),
+        "usable_battery_wh": round(usable_battery_wh, 2),
+        "runtime_hours": round(runtime_hours, 2),
+        "net_8h_day_wh": round(net_daily_wh, 2),
+    }
+
+
+def query_live_gps(timeout_s: int = 4) -> Dict[str, Any]:
+    """Query gpsd for a live fix. Never returns a cached or stale position as current."""
+    if not shutil.which("gpspipe"):
+        return {
+            "available": False,
+            "reason": "gpspipe not installed (install optional field pack: sudo revenant-packs install field)",
+        }
+    try:
+        proc = subprocess.run(
+            ["gpspipe", "-w", "-n", "6"],
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return {"available": False, "reason": "gpsd timed out (no GPS receiver or no sky fix)"}
+    except Exception as exc:
+        return {"available": False, "reason": f"gpsd query error: {exc}"}
+
+    for line in proc.stdout.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if obj.get("class") == "TPV" and int(obj.get("mode", 0)) >= 2 and "lat" in obj and "lon" in obj:
+            lat = float(obj["lat"])
+            lon = float(obj["lon"])
+            return {
+                "available": True,
+                "mode": int(obj["mode"]),
+                "lat": lat,
+                "lon": lon,
+                "alt_m": obj.get("alt"),
+                "speed_mps": obj.get("speed"),
+                "time": obj.get("time"),
+                "grid": latlon_to_maidenhead(lat, lon, 6),
+            }
+    return {"available": False, "reason": "No live 2D/3D GPS fix available right now"}
+
+
+def cmd_maps(args: argparse.Namespace) -> int:
+    MAPS_DIR.mkdir(parents=True, exist_ok=True)
+    if args.maps_action == "list":
+        print("Offline Regional OpenStreetMap Extracts (for Viking):")
+        print(f"  Storage folder: {MAPS_DIR}")
+        print(f"  Map viewer:     {'viking (installed)' if shutil.which('viking') else 'viking (not installed - install field pack)'}")
+        print("")
+        for key, info in REGIONAL_MAPS.items():
+            target = MAPS_DIR / f"{key}.osm.pbf"
+            state = f"INSTALLED ({target.stat().st_size // (1024 * 1024)} MB)" if target.exists() else "not installed"
+            print(f"  {key:<15} {info['name']}")
+            print(f"                  Size: ~{info['download_mb']} MB DL / ~{info['installed_mb']} MB disk | Status: {state}")
+        return 0
+
+    if args.maps_action == "download":
+        region = args.region.lower()
+        if region not in REGIONAL_MAPS:
+            print(f"Unknown region '{region}'. Run 'revenant-field maps list' to see valid regions.", file=sys.stderr)
+            return 1
+        info = REGIONAL_MAPS[region]
+        target = MAPS_DIR / f"{region}.osm.pbf"
+        print(f"Region:        {info['name']}")
+        print(f"Download size: ~{info['download_mb']} MB")
+        print(f"Destination:   {target}")
+        if not args.yes:
+            ans = input("Download and verify SHA-256 now? [y/N]: ").strip().lower()
+            if ans not in ("y", "yes"):
+                print("Cancelled.")
+                return 0
+        tmp_path = target.with_suffix(".osm.pbf.part")
+        try:
+            sha_text = urllib.request.urlopen(info["sha256_url"], timeout=15).read().decode("utf-8").strip()
+            expected_sha = sha_text.split()[0].lower()
+            urllib.request.urlretrieve(info["url"], tmp_path)
+            digest = hashlib.sha256()
+            with tmp_path.open("rb") as fh:
+                for chunk in iter(lambda: fh.read(65536), b""):
+                    digest.update(chunk)
+            actual_sha = digest.hexdigest().lower()
+            if actual_sha != expected_sha:
+                tmp_path.unlink(missing_ok=True)
+                print(f"Checksum mismatch! Expected {expected_sha}, got {actual_sha}. Refusing file.", file=sys.stderr)
+                return 2
+            tmp_path.replace(target)
+            (MAPS_DIR / f"{region}.sha256").write_text(f"{actual_sha}  {target.name}\n", encoding="utf-8")
+            print(f"Verified and saved: {target}")
+            return 0
+        except Exception as exc:
+            tmp_path.unlink(missing_ok=True)
+            print(f"Download failed: {exc}", file=sys.stderr)
+            return 1
+
+    if args.maps_action == "remove":
+        region = args.region.lower()
+        target = MAPS_DIR / f"{region}.osm.pbf"
+        sha_file = MAPS_DIR / f"{region}.sha256"
+        if not target.exists() and not sha_file.exists():
+            print(f"Region '{region}' is not installed.")
+            return 0
+        if not args.yes:
+            ans = input(f"Remove offline map '{region}' ({target})? [y/N]: ").strip().lower()
+            if ans not in ("y", "yes"):
+                print("Cancelled.")
+                return 0
+        target.unlink(missing_ok=True)
+        sha_file.unlink(missing_ok=True)
+        print(f"Removed offline map '{region}'.")
+        return 0
+
+    if args.maps_action == "open":
+        if not shutil.which("viking"):
+            print("Viking map viewer is not installed. Run: sudo revenant-packs install field", file=sys.stderr)
+            return 1
+        cmd = ["viking"]
+        if args.region:
+            candidate = MAPS_DIR / f"{args.region.lower()}.osm.pbf"
+            if candidate.exists():
+                cmd.append(str(candidate))
+        subprocess.Popen(cmd, start_new_session=True)
+        print("Launched Viking offline map viewer.")
+        return 0
+
+    return 1
+
+
+def cmd_torch(args: argparse.Namespace) -> int:
+    prev_brightness = None
+    if args.brightness is not None and shutil.which("brightnessctl"):
+        try:
+            prev_brightness = subprocess.check_output(["brightnessctl", "g"], text=True).strip()
+            subprocess.run(["brightnessctl", "s", f"{max(1, min(100, args.brightness))}%"], check=False, stdout=subprocess.DEVNULL)
+        except Exception:
+            prev_brightness = None
+
+    if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+        print("No graphical display detected. Terminal torch mode: press Ctrl+C to exit.")
+        if args.sos:
+            print("SOS pattern: ... --- ... (flash terminal bell/banner)")
+        return 0
+
+    try:
+        import gi
+        gi.require_version("Gtk", "3.0")
+        from gi.repository import Gdk, GLib, Gtk
+    except Exception as exc:
+        print(f"GTK3 unavailable for graphical torch ({exc}).", file=sys.stderr)
+        return 1
+
+    win = Gtk.Window(title="Revenant Field Torch" + (" [SOS]" if args.sos else ""))
+    win.fullscreen()
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    stop_btn = Gtk.Button(label="STOP TORCH (Esc or q)")
+    box.pack_end(stop_btn, False, False, 24)
+    win.add(box)
+
+    state = {"idx": 0}
+    # Morse SOS units in ms (1 unit = 180 ms): ... --- ...
+    sos_seq = [
+        (True, 180), (False, 180), (True, 180), (False, 180), (True, 180), (False, 540),
+        (True, 540), (False, 180), (True, 540), (False, 180), (True, 540), (False, 540),
+        (True, 180), (False, 180), (True, 180), (False, 180), (True, 180), (False, 1260),
+    ]
+
+    def set_lit(lit: bool) -> None:
+        color = Gdk.RGBA(1.0, 1.0, 1.0, 1.0) if lit else Gdk.RGBA(0.05, 0.05, 0.05, 1.0)
+        win.override_background_color(Gtk.StateFlags.NORMAL, color)
+
+    def stop_torch(*_a: Any) -> None:
+        if prev_brightness and shutil.which("brightnessctl"):
+            subprocess.run(["brightnessctl", "s", prev_brightness], check=False, stdout=subprocess.DEVNULL)
+        Gtk.main_quit()
+
+    def on_key(_w: Any, event: Any) -> bool:
+        if event.keyval in (Gdk.KEY_Escape, Gdk.KEY_q, Gdk.KEY_Q):
+            stop_torch()
+            return True
+        return False
+
+    def tick_sos() -> bool:
+        lit, ms = sos_seq[state["idx"] % len(sos_seq)]
+        set_lit(lit)
+        state["idx"] += 1
+        GLib.timeout_add(ms, tick_sos)
+        return False
+
+    stop_btn.connect("clicked", stop_torch)
+    win.connect("key-press-event", on_key)
+    win.connect("destroy", stop_torch)
+    set_lit(True)
+    if args.sos:
+        GLib.timeout_add(180, tick_sos)
+    win.show_all()
+    Gtk.main()
+    return 0
+
+
+def cmd_firstaid(args: argparse.Namespace) -> int:
+    print("FIRST-AID REFERENCE (OFFLINE)")
+    print("Disclaimer: This reference does not replace certified first-aid training or")
+    print("professional emergency services. It does not diagnose medical conditions.")
+    print("")
+    topic = (args.topic or "").strip().lower()
+    if not topic:
+        print("Emergency Numbers by Country:")
+        for country, num, desc in EMERGENCY_NUMBERS:
+            print(f"  {country:<24} {num:<28} ({desc})")
+        print("\nAvailable topics: " + ", ".join(sorted(FIRST_AID_TOPICS.keys())))
+        print("Run: revenant-field firstaid <topic>")
+        return 0
+    if topic in FIRST_AID_TOPICS:
+        print(FIRST_AID_TOPICS[topic])
+        return 0
+    matches = [k for k in FIRST_AID_TOPICS if topic in k]
+    if matches:
+        for k in matches:
+            print(FIRST_AID_TOPICS[k])
+            print("")
+        return 0
+    print(f"Topic '{topic}' not found. Available: {', '.join(sorted(FIRST_AID_TOPICS.keys()))}", file=sys.stderr)
+    return 1
+
+
+def cmd_power(args: argparse.Namespace) -> int:
+    POWER_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    if args.power_action == "status":
+        gov_path = Path("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor")
+        gov = gov_path.read_text(encoding="utf-8").strip() if gov_path.exists() else "unavailable"
+        bright = "unavailable"
+        if shutil.which("brightnessctl"):
+            try:
+                bright = subprocess.check_output(["brightnessctl", "g"], text=True).strip()
+            except Exception:
+                pass
+        print("Field Power Status:")
+        print(f"  CPU governor: {gov}")
+        print(f"  Brightness:   {bright}")
+        print(f"  Saved state:  {'active' if POWER_STATE_FILE.exists() else 'normal'}")
+        return 0
+
+    if args.power_action == "save":
+        saved: Dict[str, Any] = {}
+        if shutil.which("brightnessctl"):
+            try:
+                saved["brightness"] = subprocess.check_output(["brightnessctl", "g"], text=True).strip()
+                subprocess.run(["brightnessctl", "s", "30%"], check=False, stdout=subprocess.DEVNULL)
+            except Exception:
+                pass
+        gov_path = Path("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor")
+        if gov_path.exists():
+            saved["governor"] = gov_path.read_text(encoding="utf-8").strip()
+            if shutil.which("cpupower") and os.geteuid() == 0:
+                subprocess.run(["cpupower", "frequency-set", "-g", "powersave"], check=False, stdout=subprocess.DEVNULL)
+        POWER_STATE_FILE.write_text(json.dumps(saved, indent=2) + "\n", encoding="utf-8")
+        print("Field power-save enabled (screen dimmed if supported, powersave governor requested).")
+        print("Estimated runtime gain: ~15% to 30% depending on Wi-Fi/screen load.")
+        print("Run 'revenant-field power restore' when back on mains power.")
+        return 0
+
+    if args.power_action == "restore":
+        if POWER_STATE_FILE.exists():
+            saved = json.loads(POWER_STATE_FILE.read_text(encoding="utf-8"))
+            if saved.get("brightness") and shutil.which("brightnessctl"):
+                subprocess.run(["brightnessctl", "s", str(saved["brightness"])], check=False, stdout=subprocess.DEVNULL)
+            if saved.get("governor") and shutil.which("cpupower") and os.geteuid() == 0:
+                subprocess.run(["cpupower", "frequency-set", "-g", str(saved["governor"])], check=False, stdout=subprocess.DEVNULL)
+            POWER_STATE_FILE.unlink(missing_ok=True)
+        print("Field power settings restored.")
+        return 0
+
+    return 1
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="revenant-field", description="Revenant OS Offline Field & Navigation Suite")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    pm = sub.add_parser("maps", help="Manage offline OpenStreetMap extracts")
+    pm_sub = pm.add_subparsers(dest="maps_action", required=True)
+    pm_sub.add_parser("list", help="List available and installed regional maps")
+    pm_dl = pm_sub.add_parser("download", help="Download and SHA-256 verify a regional map")
+    pm_dl.add_argument("region")
+    pm_dl.add_argument("--yes", action="store_true")
+    pm_rm = pm_sub.add_parser("remove", help="Remove an installed regional map")
+    pm_rm.add_argument("region")
+    pm_rm.add_argument("--yes", action="store_true")
+    pm_op = pm_sub.add_parser("open", help="Open Viking offline map viewer")
+    pm_op.add_argument("region", nargs="?")
+
+    sub.add_parser("gps", help="Show live GPS fix or honest unavailable state")
+
+    pg = sub.add_parser("grid", help="Convert lat/lon to Maidenhead grid or vice versa")
+    pg.add_argument("a", help="Latitude or 4/6-char Maidenhead locator")
+    pg.add_argument("b", nargs="?", help="Longitude (when a is latitude)")
+
+    pb = sub.add_parser("bearing", help="Distance and bearing between two lat/lon pairs or grids")
+    pb.add_argument("coords", nargs="+", help="Either <grid1> <grid2> or <lat1> <lon1> <lat2> <lon2>")
+
+    pt = sub.add_parser("torch", help="Full-screen torch or SOS strobe (Esc/q to stop)")
+    pt.add_argument("--sos", action="store_true", help="Pulse Morse SOS pattern")
+    pt.add_argument("--brightness", type=int, help="Optional backlight percentage (1-100)")
+
+    pf = sub.add_parser("firstaid", help="Offline first-aid reference and country emergency numbers")
+    pf.add_argument("topic", nargs="?", help="Topic (bleeding, burns, cpr, choking, hypothermia, shock)")
+
+    ps = sub.add_parser("solar", help="Solar charge and battery runtime estimator")
+    ps.add_argument("panel_watts", type=float)
+    ps.add_argument("sun_hours", type=float)
+    ps.add_argument("battery_wh", type=float)
+    ps.add_argument("load_watts", type=float, nargs="?", default=25.0)
+
+    pp = sub.add_parser("power", help="Field power-save mode")
+    pp.add_argument("power_action", choices=["status", "save", "restore"])
+
+    return p
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    if args.cmd == "maps":
+        return cmd_maps(args)
+    if args.cmd == "gps":
+        res = query_live_gps()
+        if not res["available"]:
+            print(f"GPS: Unavailable ({res['reason']})")
+            return 0
+        print(f"GPS Fix ({res['mode']}D): {res['lat']:.6f}, {res['lon']:.6f} | Grid: {res['grid']}")
+        if res.get("alt_m") is not None:
+            print(f"Altitude: {res['alt_m']} m | Time: {res.get('time', 'unknown')}")
+        return 0
+    if args.cmd == "grid":
+        try:
+            if args.b is None:
+                lat, lon = maidenhead_to_latlon(args.a)
+                print(f"Grid {args.a.upper()} centre -> {lat:.4f}, {lon:.4f}")
+            else:
+                grid = latlon_to_maidenhead(float(args.a), float(args.b), 6)
+                print(f"Coordinates ({args.a}, {args.b}) -> Maidenhead {grid}")
+            return 0
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+    if args.cmd == "bearing":
+        try:
+            if len(args.coords) == 2:
+                lat1, lon1 = maidenhead_to_latlon(args.coords[0])
+                lat2, lon2 = maidenhead_to_latlon(args.coords[1])
+            elif len(args.coords) == 4:
+                lat1, lon1, lat2, lon2 = [float(x) for x in args.coords]
+            else:
+                raise ValueError("Provide <grid1> <grid2> or <lat1> <lon1> <lat2> <lon2>.")
+            dist_km, brg = haversine_km_and_bearing(lat1, lon1, lat2, lon2)
+            print(f"Distance: {dist_km:.2f} km ({dist_km * 0.621371:.2f} mi) | Bearing: {brg:.1f} deg")
+            return 0
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+    if args.cmd == "torch":
+        return cmd_torch(args)
+    if args.cmd == "firstaid":
+        return cmd_firstaid(args)
+    if args.cmd == "solar":
+        try:
+            r = estimate_solar_and_battery(args.panel_watts, args.sun_hours, args.battery_wh, args.load_watts)
+            print(f"Solar & Battery Estimate:")
+            print(f"  Daily solar harvest ({r['panel_watts']} W x {r['sun_hours']} h x {r['panel_derate']} derate): {r['daily_harvest_wh']} Wh")
+            print(f"  Usable battery ({r['battery_wh']} Wh x {r['dc_efficiency']} eff): {r['usable_battery_wh']} Wh")
+            print(f"  Runtime at {r['load_watts']} W load: {r['runtime_hours']} hours")
+            return 0
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+    if args.cmd == "power":
+        return cmd_power(args)
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
