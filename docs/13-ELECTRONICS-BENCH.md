@@ -94,6 +94,33 @@ revenant-bench note export psu-repair --out ~/psu-repair.md
 
 ---
 
+## Interactive Bench Mode in `revenant-agent` (`/bench`)
+
+Type `/bench` inside `revenant-agent` to switch into interactive Bench Mode (`bench> `). While in Bench Mode, you type short commands with no slash required:
+
+```text
+revenant-agent> /bench
+bench> cap 102          # 1000 pF | 1 nF | 0.001 uF
+bench> cap 100n         # 100000 pF | 100 nF | 0.1 uF (3-digit code: 104)
+bench> resistor red red brown gold
+bench> smd 472
+bench> ohms 12V 20mA
+bench> divider 12V 10k 10k
+bench> led 5V 2V 20mA
+bench> part NE555
+bench> smdmark A7
+bench> formulas 555
+bench> serial list
+bench> /bench status    # Bench mode, electronics pack, serial ports, datasheet count
+bench> /bench help      # Full bench command list without leaving bench mode
+bench> exit             # Return to normal revenant-agent prompt (or quit, /exit, Ctrl+C)
+```
+
+- Unknown input in Bench Mode is never sent silently to the language model. Instead, `revenant-agent` suggests the closest matching bench commands and offers to let you exit to ask the Electronics AI persona explicitly.
+- Slash forms (`/cap 102`, `/part NE555`, `/formulas 555`) continue to work both inside and outside Bench Mode.
+
+---
+
 ## Slash Commands in `revenant-agent`
 
 Inside `revenant-agent`, you can run `/bench`, `/ohms`, `/resistor`, `/smd`, `/cap`, `/divider`, `/led`, `/trace`, `/serial`, `/usb`, `/part`, `/chip`, `/component`, `/pinout`, `/smdmark`, `/formulas`, `/datasheet`, and `/note` with tab completion and `/help` entries.

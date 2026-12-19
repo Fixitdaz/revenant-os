@@ -856,7 +856,7 @@ cat << 'AGENT_EOF' > /usr/local/bin/revenant-agent
 # Engines: Local (Qwen 2.5 Coder 3B) & OmniRoute/Cloud API (/cloud, /local)
 # Hardware: Toughbook CF-52 Mic Boost, Whisper STT, Piper TTS & Telemetry
 # ==============================================================================
-import sys, os, json, re, math, urllib.request, urllib.error, urllib.parse, html, sqlite3, xml.etree.ElementTree as ET, subprocess, glob, time, signal, atexit, shutil, select
+import sys, os, json, re, math, difflib, shlex, urllib.request, urllib.error, urllib.parse, html, sqlite3, xml.etree.ElementTree as ET, subprocess, glob, time, signal, atexit, shutil, select
 
 try:
     import termios, tty
@@ -1057,6 +1057,7 @@ app_cfg = load_config()
 VOICE_ENABLED = app_cfg.get("voice_enabled", False)
 KAMIKAZE_MODE = app_cfg.get("kamikaze_mode", False)
 HANDSFREE_MODE = False
+BENCH_MODE = False
 mic_requested = False
 current_mode = app_cfg.get("default_mode", "general")
 current_engine = app_cfg.get("default_engine", "local")
@@ -1497,9 +1498,10 @@ def create_keybindings():
             selected_text = data.text if data else ""
             if selected_text:
                 set_system_clipboard(selected_text)
-            else:
-                if buf.text:
-                    set_system_clipboard(buf.text)
+            elif buf.text:
+                set_system_clipboard(buf.text)
+            elif BENCH_MODE:
+                event.app.exit(exception=KeyboardInterrupt())
 
         @kb.add('c-v')
         def _paste(event):
@@ -2428,7 +2430,7 @@ def print_banner():
     print(f"{CYAN}Tip:      Tag files inline with @/path/to/file or press <Super>+M for voice.{RESET}\n")
 
 def run_agent_loop(initial_prompt=None, initial_mic=False):
-    global VOICE_ENABLED, KAMIKAZE_MODE, HANDSFREE_MODE, mic_requested, current_mode, current_engine, app_cfg
+    global VOICE_ENABLED, KAMIKAZE_MODE, HANDSFREE_MODE, BENCH_MODE, mic_requested, current_mode, current_engine, app_cfg
 
     # Ensure OmniRoute is stopped cleanly on exit to preserve Toughbook RAM
     atexit.register(lambda: stop_omniroute(announce=False))
@@ -2455,7 +2457,7 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
         '/cloud', '/cloud start', '/cloud stop', '/cloud free', '/cloud models', '/cloud model', '/cloud config', '/local',
         '/bugalugs', '/bugalugs status',
         '/packs', '/packs list', '/packs status', '/wizard',
-        '/bench', '/ohms', '/resistor', '/smd', '/cap', '/divider', '/led', '/trace',
+        '/bench', '/bench status', '/bench help', '/ohms', '/resistor', '/smd', '/cap', '/divider', '/led', '/trace',
         '/serial', '/usb', '/part', '/chip', '/component', '/pinout', '/smdmark',
         '/formulas', '/datasheet', '/datasheet add', '/datasheet search', '/datasheet list',
         '/note', '/note add', '/note list', '/note search', '/note export',
@@ -2486,6 +2488,133 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             )
         except Exception:
             session = None
+
+    bench_completer = None
+    if PROMPT_TOOLKIT_AVAILABLE:
+        bench_words = [
+            'cap', 'resistor', 'smd', 'ohms', 'divider', 'led', 'series-parallel',
+            'trace', 'db', 'freq', 'reactance', 'battery',
+            'part', 'chip', 'component', 'pinout', 'smdmark', 'formulas',
+            'serial list', 'serial monitor', 'usb list',
+            'note add', 'note list', 'note search', 'note export',
+            'datasheet add', 'datasheet search', 'datasheet list', 'datasheet remove',
+            'bench status', 'bench help', 'status', 'help', 'exit', 'quit'
+        ]
+        parts_db_file = os.environ.get("REVENANT_PARTS_DB", "/usr/share/revenant/electronics/parts_db.json")
+        if os.path.isfile(parts_db_file):
+            try:
+                with open(parts_db_file, "r", encoding="utf-8") as pf:
+                    pdata = json.load(pf)
+                for p_entry in pdata.get("parts", []):
+                    pname = p_entry.get("part")
+                    if pname:
+                        bench_words.append(pname)
+                        bench_words.append(f"part {pname}")
+            except Exception:
+                pass
+        bench_completer = WordCompleter(bench_words, ignore_case=True, sentence=True)
+
+    BENCH_CMDS = {
+        'cap', 'resistor', 'smd', 'ohms', 'divider', 'led', 'series-parallel',
+        'trace', 'db', 'freq', 'reactance', 'battery',
+        'part', 'chip', 'component', 'pinout', 'smdmark', 'formulas',
+        'serial', 'usb', 'note', 'datasheet'
+    }
+
+    def get_bench_bin():
+        return "/usr/local/bin/revenant-bench" if os.path.exists("/usr/local/bin/revenant-bench") else shutil.which("revenant-bench")
+
+    def print_bench_banner():
+        print(f"\n{MAGENTA}{BOLD}=== Revenant Electronics Bench Mode (Deterministic Tools) ==={RESET}")
+        print(f"{DIM}Type bare commands without a slash: cap 102 | resistor red red brown gold | smd 472{RESET}")
+        print(f"{DIM}  ohms 12V 20mA | divider 12V 10k 10k | led 5V 2V 20mA | part NE555 | smdmark A7{RESET}")
+        print(f"{DIM}  formulas 555 | serial list | usb list | note add <text> | datasheet search <term>{RESET}")
+        print(f"{CYAN}Commands: /bench help (full list) | /bench status | exit / quit / Ctrl+C to leave bench mode{RESET}\n")
+
+    def print_bench_help():
+        print(f"\n{MAGENTA}{BOLD}Bench Mode Commands (no slash needed inside bench>):{RESET}")
+        print(f"  {BOLD}cap 102 | cap 100n | cap --reverse 100nF{RESET}  Capacitor codes & unit conversions")
+        print(f"  {BOLD}resistor red red brown gold | resistor 4k7{RESET}  4/5/6-band colour code")
+        print(f"  {BOLD}smd 472 | smd 01C | smd 4R7{RESET}                SMD & EIA-96 resistor codes")
+        print(f"  {BOLD}ohms 12V 20mA | ohms --v 12 --r 470{RESET}        Ohm's law & power")
+        print(f"  {BOLD}divider 12V 10k 10k | divider --vin 12 --vout 3.3{RESET} Voltage divider & E24 pairs")
+        print(f"  {BOLD}led 5V 2V 20mA{RESET}                             LED series resistor & wattage margin")
+        print(f"  {BOLD}series-parallel | trace | db | freq | reactance | battery{RESET} Bench calculators")
+        print(f"  {BOLD}part NE555 | chip LM358 | pinout 7805 | smdmark A7{RESET} Component & SMD DB lookup")
+        print(f"  {BOLD}formulas [topic]{RESET}                           Searchable formulas reference")
+        print(f"  {BOLD}serial list | serial monitor <port> | usb list{RESET} Hardware port inspection")
+        print(f"  {BOLD}datasheet add|search|list | note add|list|search|export{RESET} PDFs & bench notes")
+        print(f"  {BOLD}bench status | exit | quit | Ctrl+C{RESET}        Status or return to agent prompt\n")
+
+    def print_bench_status(active_flag):
+        pack_status = "not installed"
+        packs_bin = "/usr/local/bin/revenant-packs" if os.path.exists("/usr/local/bin/revenant-packs") else shutil.which("revenant-packs")
+        if packs_bin:
+            rc = subprocess.run([packs_bin, "is-installed", "electronics"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+            pack_status = "installed" if rc == 0 else "not installed"
+        ser_ports = sorted(glob.glob("/dev/ttyUSB*") + glob.glob("/dev/ttyACM*") + glob.glob("/dev/ttyS*"))
+        ds_count = 0
+        ds_db = os.environ.get("REVENANT_DATASHEETS_DB") or os.path.expanduser("~/.revenant/datasheets.db")
+        if os.path.isfile(ds_db):
+            try:
+                conn = sqlite3.connect(ds_db)
+                ds_count = conn.execute("SELECT COUNT(*) FROM ds_meta").fetchone()[0]
+                conn.close()
+            except Exception:
+                ds_count = 0
+        print(f"\n{CYAN}{BOLD}Electronics Bench Status:{RESET}")
+        print(f"  Bench mode       : {'ACTIVE (bench>)' if active_flag else 'inactive'}")
+        print(f"  Electronics pack : {pack_status}")
+        print(f"  Serial devices   : {', '.join(ser_ports) if ser_ports else 'none detected'}")
+        print(f"  Datasheet index  : {ds_count} datasheet(s) indexed\n")
+
+    def execute_bench_line(raw_line, in_bench_mode=False):
+        try:
+            tokens = shlex.split(raw_line.strip())
+        except ValueError:
+            tokens = raw_line.strip().split()
+        if not tokens:
+            return
+        head = tokens[0].lower().lstrip('/')
+        rest = tokens[1:]
+        if head == "bench":
+            if not rest:
+                print_bench_help()
+                return
+            head = rest[0].lower().lstrip('/')
+            rest = rest[1:]
+        if head in ("help", "?", "-h", "--help"):
+            print_bench_help()
+            return
+        if head == "status":
+            print_bench_status(in_bench_mode)
+            return
+
+        alias_map = {"chip": "part", "component": "part", "pinout": "part"}
+        subcmd = alias_map.get(head, head)
+        if subcmd not in BENCH_CMDS:
+            if in_bench_mode:
+                matches = difflib.get_close_matches(subcmd, sorted(BENCH_CMDS), n=3, cutoff=0.4)
+                print(f"\n{YELLOW}[!] Unknown bench command: '{tokens[0]}'{RESET}")
+                if matches:
+                    print(f"{DIM}    Did you mean: {', '.join(matches)}{RESET}")
+                print(f"{DIM}    Run 'bench help' for deterministic bench commands.{RESET}")
+                if '?' in raw_line or len(tokens) >= 3:
+                    print(f"{CYAN}    Need AI explanation? Type 'exit' to leave bench mode and ask the Electronics persona (Revenant Local Agent).{RESET}")
+                print()
+            return
+
+        bench_bin = get_bench_bin()
+        if not bench_bin:
+            print(f"\n{YELLOW}[!] /usr/local/bin/revenant-bench is not installed yet. Run 'sudo revenant-update' to install it.{RESET}\n")
+            return
+        if subcmd in ("serial", "usb", "datasheet", "note") and not rest:
+            rest = ["list"]
+        try:
+            res = subprocess.run([bench_bin, subcmd, *rest], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
+            print(f"\n{CYAN}{res.stdout.strip()}{RESET}\n")
+        except Exception as e:
+            print(f"\n{RED}[!] Bench tool error: {e}{RESET}\n")
 
     pending_user_input = initial_prompt
     prefill_input = ""
@@ -2522,17 +2651,24 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
         else:
             try:
                 if session is not None:
-                    prompt_html = HTML(f"<b><ansigreen>{current_mode}</ansigreen></b> ❯ ")
-                    if current_mode == "mechanic":
-                        prompt_html = HTML(f"<b><ansiyellow>{current_mode}</ansiyellow></b> ❯ ")
-                    elif current_mode == "electronics":
-                        prompt_html = HTML(f"<b><ansimagenta>{current_mode}</ansimagenta></b> ❯ ")
-                    elif current_mode == "general":
-                        prompt_html = HTML(f"<b><ansicyan>{current_mode}</ansicyan></b> ❯ ")
-                    user_input = session.prompt(prompt_html, default=prefill_input).strip()
+                    if BENCH_MODE:
+                        prompt_html = HTML("<b><ansimagenta>bench&gt;</ansimagenta></b> ")
+                        user_input = session.prompt(prompt_html, default=prefill_input, completer=bench_completer).strip()
+                    else:
+                        prompt_html = HTML(f"<b><ansigreen>{current_mode}</ansigreen></b> ❯ ")
+                        if current_mode == "mechanic":
+                            prompt_html = HTML(f"<b><ansiyellow>{current_mode}</ansiyellow></b> ❯ ")
+                        elif current_mode == "electronics":
+                            prompt_html = HTML(f"<b><ansimagenta>{current_mode}</ansimagenta></b> ❯ ")
+                        elif current_mode == "general":
+                            prompt_html = HTML(f"<b><ansicyan>{current_mode}</ansicyan></b> ❯ ")
+                        user_input = session.prompt(prompt_html, default=prefill_input).strip()
                     prefill_input = ""
                 else:
-                    user_input = input(f"{col}{BOLD}{current_mode} ❯ {RESET}").strip()
+                    if BENCH_MODE:
+                        user_input = input(f"{MAGENTA}{BOLD}bench> {RESET}").strip()
+                    else:
+                        user_input = input(f"{col}{BOLD}{current_mode} ❯ {RESET}").strip()
                     prefill_input = ""
             except (VoiceTrigger, InterruptedError):
                 mic_requested = False
@@ -2543,9 +2679,17 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
                     mic_requested = False
                     handle_mic_input()
                     continue
+                if BENCH_MODE:
+                    BENCH_MODE = False
+                    print(f"\n{YELLOW}[✓] Left bench mode. Back to {current_mode} prompt.{RESET}\n")
+                    continue
                 print(f"\n{DIM}(Ctrl+C: Copy | Press Ctrl+Q or type exit to quit){RESET}")
                 continue
             except EOFError:
+                if BENCH_MODE:
+                    BENCH_MODE = False
+                    print(f"\n{YELLOW}[✓] Left bench mode. Back to {current_mode} prompt.{RESET}\n")
+                    continue
                 print(f"\n{YELLOW}Exiting Revenant Agent. Goodbye!{RESET}")
                 break
 
@@ -2553,6 +2697,14 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             continue
 
         cmd_lower = user_input.lower()
+        if BENCH_MODE:
+            if cmd_lower in ('exit', 'quit', '/exit', '/quit', ':q'):
+                BENCH_MODE = False
+                print(f"\n{YELLOW}[✓] Left bench mode. Back to {current_mode} prompt.{RESET}\n")
+                continue
+            execute_bench_line(user_input, in_bench_mode=True)
+            continue
+
         if cmd_lower in ('exit', 'quit', ':q'):
             stop_omniroute(announce=False)
             print(f"\n{YELLOW}Exiting Revenant Agent. Goodbye!{RESET}")
@@ -3070,31 +3222,12 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             else:
                 subprocess.run([wiz_bin, "--rerun", "--terminal"])
             continue
+        elif cmd_lower == '/bench':
+            BENCH_MODE = True
+            print_bench_banner()
+            continue
         elif cmd_lower in ('/bench', '/ohms', '/resistor', '/smd', '/cap', '/divider', '/led', '/trace', '/serial', '/usb', '/part', '/chip', '/component', '/pinout', '/smdmark', '/formulas', '/datasheet', '/note') or any(cmd_lower.startswith(p + ' ') for p in ('/bench', '/ohms', '/resistor', '/smd', '/cap', '/divider', '/led', '/trace', '/serial', '/usb', '/part', '/chip', '/component', '/pinout', '/smdmark', '/formulas', '/datasheet', '/note')):
-            bench_bin = "/usr/local/bin/revenant-bench" if os.path.exists("/usr/local/bin/revenant-bench") else shutil.which("revenant-bench")
-            if not bench_bin:
-                print(f"\n{YELLOW}[!] /usr/local/bin/revenant-bench is not installed yet. Run 'sudo revenant-update' to install it.{RESET}\n")
-                continue
-            tokens = user_input.strip().split()
-            head = tokens[0].lower().lstrip('/')
-            rest = tokens[1:]
-            alias_map = {"chip": "part", "component": "part", "pinout": "part"}
-            if head == "bench":
-                bench_args = rest if rest else ["--help"]
-            else:
-                subcmd = alias_map.get(head, head)
-                if subcmd in ("serial", "usb") and not rest:
-                    rest = ["list"]
-                elif subcmd == "datasheet" and not rest:
-                    rest = ["list"]
-                elif subcmd == "note" and not rest:
-                    rest = ["list"]
-                bench_args = [subcmd, *rest]
-            try:
-                res = subprocess.run([bench_bin, *bench_args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
-                print(f"\n{CYAN}{res.stdout.strip()}{RESET}\n")
-            except Exception as e:
-                print(f"\n{RED}[!] Bench tool error: {e}{RESET}\n")
+            execute_bench_line(user_input, in_bench_mode=False)
             continue
         elif cmd_lower.startswith('/') and cmd_lower[1:] in PERSONAS:
             new_mode = cmd_lower[1:]
@@ -3122,7 +3255,8 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             print(f"  {BOLD}/bugalugs [status]{RESET} Open Bugalugs Online (Muse) window or check status")
             print(f"  {BOLD}/packs [cmd]{RESET}      Manage optional role packs (list, info, status, install)")
             print(f"  {BOLD}/wizard{RESET}           Rerun the Revenant First-Run Setup Wizard")
-            print(f"  {BOLD}/bench | /ohms | /resistor | /smd | /cap | /divider | /led | /trace{RESET} Deterministic electronics calculators")
+            print(f"  {BOLD}/bench [status|help]{RESET} Enter interactive Bench Mode (bench>) or check status")
+            print(f"  {BOLD}/ohms | /resistor | /smd | /cap | /divider | /led | /trace{RESET} Deterministic electronics calculators")
             print(f"  {BOLD}/serial | /usb | /part | /smdmark | /formulas | /datasheet | /note{RESET} Serial/USB, component DB, datasheets & notes")
             print(f"  {BOLD}/hw | /diag{RESET}       Hardware/serial sweep (/diag sends sweep to agent)")
             print(f"  {BOLD}/skills | /skill <n>{RESET} List or load offline field skill packs")

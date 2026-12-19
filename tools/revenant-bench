@@ -416,6 +416,15 @@ def calc_cap(raw_tokens, reverse=False):
                 f"  {CAP_SAFETY_NOTE}",
             ])
 
+    # Direct capacitance value shorthand without --reverse: e.g. 100n, 10u, 4.7uF, 4n7, 470pF
+    if len(raw_tokens) == 1:
+        if (
+            joined[-1] in ("p", "n", "u", "µ", "μ")
+            or joined.lower().endswith(("pf", "nf", "uf", "µf", "μf", "mf"))
+            or re.fullmatch(r"\d+[pnuµμ]\d+", joined, re.IGNORECASE)
+        ):
+            return calc_cap([joined], reverse=True)
+
     # Electrolytic marking e.g. "470uF 25V 105C"
     if re.search(r"(uF|µF|mF)\b", joined, re.IGNORECASE):
         cap_m = re.search(r"([0-9]+(?:\.[0-9]+)?\s*(?:uF|µF|mF))", joined, re.IGNORECASE)
@@ -480,6 +489,44 @@ def calc_cap(raw_tokens, reverse=False):
 # ==============================================================================
 # 4-12. Core Electrical & RF Calculators
 # ==============================================================================
+
+def merge_unit_tokens(tokens):
+    """Merge spaced value+unit pairs like ['12', 'V', '20', 'mA'] -> ['12V', '20mA']."""
+    unit_words = {"v", "mv", "kv", "a", "ma", "ua", "w", "mw", "kw", "ohm", "ohms", "k", "m", "r"}
+    merged = []
+    i = 0
+    while i < len(tokens):
+        cur = tokens[i]
+        if i + 1 < len(tokens) and re.fullmatch(r"[+-]?(?:\d+\.?\d*|\.\d+)", cur) and tokens[i + 1].lower() in unit_words:
+            merged.append(cur + tokens[i + 1])
+            i += 2
+        else:
+            merged.append(cur)
+            i += 1
+    return merged
+
+
+def parse_ohms_shorthand(tokens):
+    """Infer V, I, R, P from positional tokens like ['12V', '20mA'] or ['12', 'V', '20', 'mA']."""
+    merged = merge_unit_tokens(tokens)
+    inferred = {}
+    for tok in merged:
+        low = tok.lower()
+        if low.endswith("v") and not low.endswith("va"):
+            key = "v"
+        elif low.endswith("a") and not low.endswith("va"):
+            key = "i"
+        elif low.endswith("w"):
+            key = "p"
+        elif low.endswith(("ohm", "ohms", "Ω")) or re.fullmatch(r"\d+[rRkKmM]\d*", tok) or re.fullmatch(r"(?:\d+\.?\d*|\.\d+)[rRkKmM]", tok):
+            key = "r"
+        else:
+            raise ValueError(f"Cannot infer unit for '{tok}' in shorthand. Attach V, A/mA, ohm/k/M, or W, or use --v/--i/--r/--p.")
+        if key in inferred:
+            raise ValueError(f"Multiple '{key}' values provided in ohms shorthand.")
+        inferred[key] = tok
+    return inferred
+
 
 def calc_ohms(v=None, i=None, r=None, p=None):
     """Solve Ohm's law and power from any two known parameters."""
@@ -1360,22 +1407,25 @@ def build_parser():
     p_cap.add_argument("--reverse", action="store_true", help="Convert value (e.g. 100nF) to marking code")
 
     p_ohm = sub.add_parser("ohms", help="Ohm's law and power from any two of V, I, R, P")
+    p_ohm.add_argument("positional", nargs="*", help="Optional shorthand e.g. 12V 20mA")
     p_ohm.add_argument("--v", help="Voltage")
     p_ohm.add_argument("--i", help="Current")
     p_ohm.add_argument("--r", help="Resistance")
     p_ohm.add_argument("--p", help="Power")
 
     p_div = sub.add_parser("divider", help="Voltage divider (unloaded/loaded) or E24 resistor pair finder")
-    p_div.add_argument("--vin", required=True, help="Input voltage")
+    p_div.add_argument("positional", nargs="*", help="Optional shorthand: <Vin> <R1> <R2> [Rload]")
+    p_div.add_argument("--vin", help="Input voltage")
     p_div.add_argument("--r1", help="Top resistor")
     p_div.add_argument("--r2", help="Bottom resistor")
     p_div.add_argument("--rload", help="Optional load resistance")
     p_div.add_argument("--vout", help="Target Vout to suggest standard E24 resistor pairs")
 
     p_led = sub.add_parser("led", help="LED series resistor and power margin calculator")
-    p_led.add_argument("--vs", required=True, help="Supply voltage")
-    p_led.add_argument("--vf", required=True, help="Forward voltage per LED")
-    p_led.add_argument("--if", dest="if_curr", required=True, help="Target LED current (e.g. 15m)")
+    p_led.add_argument("positional", nargs="*", help="Optional shorthand: <Vs> <Vf> <If> [count]")
+    p_led.add_argument("--vs", help="Supply voltage")
+    p_led.add_argument("--vf", help="Forward voltage per LED")
+    p_led.add_argument("--if", dest="if_curr", help="Target LED current (e.g. 15m)")
     p_led.add_argument("--count", type=int, default=1, help="Number of LEDs in series")
 
     p_sp = sub.add_parser("series-parallel", help="Series or parallel resistance/capacitance")
@@ -1478,11 +1528,28 @@ def main():
         elif args.cmd == "cap":
             print(calc_cap(args.tokens, reverse=args.reverse))
         elif args.cmd == "ohms":
-            print(calc_ohms(v=args.v, i=args.i, r=args.r, p=args.p))
+            kw = {"v": args.v, "i": args.i, "r": args.r, "p": args.p}
+            if args.positional:
+                kw.update(parse_ohms_shorthand(args.positional))
+            print(calc_ohms(**kw))
         elif args.cmd == "divider":
-            print(calc_divider(args.vin, args.r1, args.r2, args.rload, args.vout))
+            pos = merge_unit_tokens(args.positional)
+            vin = args.vin or (pos[0] if len(pos) >= 1 else None)
+            r1 = args.r1 or (pos[1] if len(pos) >= 2 else None)
+            r2 = args.r2 or (pos[2] if len(pos) >= 3 else None)
+            rload = args.rload or (pos[3] if len(pos) >= 4 else None)
+            if not vin:
+                raise ValueError("Provide --vin or positional shorthand: divider <Vin> <R1> <R2> [Rload]")
+            print(calc_divider(vin, r1, r2, rload, args.vout))
         elif args.cmd == "led":
-            print(calc_led(args.vs, args.vf, args.if_curr, count=args.count))
+            pos = merge_unit_tokens(args.positional)
+            vs = args.vs or (pos[0] if len(pos) >= 1 else None)
+            vf = args.vf or (pos[1] if len(pos) >= 2 else None)
+            if_c = args.if_curr or (pos[2] if len(pos) >= 3 else None)
+            cnt = args.count if args.count != 1 else (int(pos[3]) if len(pos) >= 4 else 1)
+            if not (vs and vf and if_c):
+                raise ValueError("Provide --vs, --vf, --if or positional shorthand: led <Vs> <Vf> <If> [count]")
+            print(calc_led(vs, vf, if_c, count=cnt))
         elif args.cmd == "series-parallel":
             print(calc_series_parallel(args.mode, args.kind, args.values))
         elif args.cmd == "trace":

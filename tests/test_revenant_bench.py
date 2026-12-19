@@ -229,6 +229,85 @@ class TestRevenantBench(unittest.TestCase):
         self.assertEqual(self.run_cli("serial", "list").returncode, 0)
         self.assertEqual(self.run_cli("usb", "list").returncode, 0)
 
+    def test_shorthand_and_interactive_bench_mode(self):
+        # Shorthand CLI tests
+        self.assertIn("1 nF", self.run_cli("cap", "102").stdout)
+        self.assertIn("100 nF", self.run_cli("cap", "104").stdout)
+        self.assertIn("4.7 nF", self.run_cli("cap", "472").stdout)
+        self.assertIn("104", self.run_cli("cap", "100n").stdout)
+        self.assertIn("10 uF", self.run_cli("cap", "10u").stdout)
+        self.assertIn("4.7 uF", self.run_cli("cap", "4.7uF").stdout)
+        self.assertIn("600 ohm", self.run_cli("ohms", "12V", "20mA").stdout)
+        self.assertIn("600 ohm", self.run_cli("ohms", "12", "V", "20", "mA").stdout)
+        self.assertIn("6.0000 V", self.run_cli("divider", "12V", "10k", "10k").stdout)
+        self.assertIn("150 ohm", self.run_cli("led", "5V", "2V", "20mA").stdout)
+        for q in ("ne555", "NE555", "lm7805", "7805"):
+            r = self.run_cli("part", q)
+            self.assertEqual(r.returncode, 0)
+            self.assertIn("curated database", r.stdout)
+
+        # Extract embedded revenant-agent from rebuild_iso.sh and test interactive /bench mode
+        agent_py = os.path.join(self.tmpdir, "revenant_agent_test.py")
+        iso_sh = os.path.join(REPO_ROOT, "rebuild_iso.sh")
+        lines = open(iso_sh, "r", encoding="utf-8").readlines()
+        out, inside = [], False
+        for l in lines:
+            if "cat << 'AGENT_EOF' >" in l:
+                inside = True
+                continue
+            if inside and l.strip() == "AGENT_EOF":
+                break
+            if inside:
+                out.append(l)
+        with open(agent_py, "w", encoding="utf-8") as f:
+            f.writelines(out)
+
+        # Put tools/revenant-bench on PATH as revenant-bench or use symlink in tmpdir
+        bin_dir = os.path.join(self.tmpdir, "bin")
+        os.makedirs(bin_dir, exist_ok=True)
+        bench_link = os.path.join(bin_dir, "revenant-bench")
+        if not os.path.exists(bench_link):
+            os.symlink(BENCH_PATH, bench_link)
+
+        env = os.environ.copy()
+        env["PATH"] = bin_dir + os.pathsep + env.get("PATH", "")
+        env["REVENANT_PARTS_DB"] = PARTS_DB_PATH
+        env["REVENANT_DATASHEETS_DB"] = os.path.join(self.tmpdir, "datasheets.db")
+        env["REVENANT_NOTES_DIR"] = os.path.join(self.tmpdir, "notes")
+
+        script_input = "\n".join([
+            "/bench",
+            "cap 102",
+            "ohms 12V 20mA",
+            "part NE555",
+            "smdmark A7",
+            "formulas 555",
+            "serial list",
+            "/bench status",
+            "notarealcmd",
+            "exit",
+            "exit",
+        ]) + "\n"
+        proc = subprocess.run(
+            [sys.executable, agent_py],
+            input=script_input,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+            timeout=20,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("bench>", proc.stdout)
+        self.assertIn("1 nF", proc.stdout)
+        self.assertIn("600 ohm", proc.stdout)
+        self.assertIn("NE555", proc.stdout)
+        self.assertIn("BAV99", proc.stdout)
+        self.assertIn("Electronics Bench Status", proc.stdout)
+        self.assertIn("Unknown bench command", proc.stdout)
+        self.assertIn("Left bench mode", proc.stdout)
+        self.assertIn("Exiting Revenant Agent", proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

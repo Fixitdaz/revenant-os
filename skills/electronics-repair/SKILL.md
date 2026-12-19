@@ -5,7 +5,9 @@ description: Expert electronics repair, deterministic bench calculators, compone
 
 # Electronics Repair & Bench Cheat Sheet
 
-Use deterministic bench tools (`revenant-bench` or `/ohms`, `/resistor`, `/smd`, `/cap`, `/divider`, `/led`, `/trace`, `/part`, `/smdmark`, `/formulas`, `/datasheet`, `/note`) for calculations and part lookups instead of guessing arithmetic or pinouts.
+Use deterministic bench tools (`revenant-bench`, `/bench` interactive mode, or `/ohms`, `/resistor`, `/smd`, `/cap`, `/divider`, `/led`, `/trace`, `/part`, `/smdmark`, `/formulas`, `/datasheet`, `/note`) for calculations and part lookups instead of guessing arithmetic or pinouts.
+
+In `revenant-agent`, type `/bench` to enter `bench> ` mode and run bare commands without a slash (for example `cap 102` = `1 nF`, `ohms 12V 20mA`, `divider 12V 10k 10k`, `led 5V 2V 20mA`, `part NE555`, `smdmark A7`). Type `exit`, `quit`, `/exit`, or press `Ctrl+C` to return to the normal agent prompt.
 
 ---
 
