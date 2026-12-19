@@ -15,7 +15,7 @@
 
 [![SourceForge Rising Star](https://img.shields.io/badge/SourceForge-Rising_Star_Award_Winner-gold?style=for-the-badge&logo=sourceforge)](https://sourceforge.net/projects/revenant-os/)
 [![Build Status](https://img.shields.io/badge/build-1.2_Build_22.0-00f0ff?style=for-the-badge&logo=linux)](https://github.com/Fixitdaz/revenant-os/releases)
-[![Download ISO](https://img.shields.io/badge/SourceForge-Download_Full_ISO_(3.46_GiB)-orange?style=for-the-badge&logo=sourceforge)](https://sourceforge.net/projects/revenant-os/files/latest/download)
+[![Download ISO](https://img.shields.io/badge/GitHub-Download_Split_ISO_(3.46_GiB)-orange?style=for-the-badge&logo=github)](https://github.com/Fixitdaz/revenant-os/releases/tag/v1.2.0-build22.0)
 [![Target](https://img.shields.io/badge/Hardware-Panasonic_Toughbook_CF--52-ff007f?style=for-the-badge&logo=panasonic)](https://github.com/Fixitdaz/revenant-os)
 [![Base](https://img.shields.io/badge/Kernel-Linux_6.1_Debian_Bookworm-purple?style=for-the-badge&logo=debian)](https://github.com/Fixitdaz/revenant-os)
 [![Local Engine](https://img.shields.io/badge/Local_LLM-Qwen2.5--Coder--1.5B_(3B_Optional)-brightgreen?style=for-the-badge)](https://github.com/Fixitdaz/revenant-os)
@@ -120,10 +120,8 @@ Instead of relying on mandatory cloud subscriptions, external API keys, or accou
 ## 🚀 Installation & Quick Start
 
 1. **Download the ISO**:
-   - **Direct Full ISO (Single-Click Download)**:
-     👉 [**Download `revenant_os_1.2_build22.0.iso` from SourceForge**](https://sourceforge.net/projects/revenant-os/files/latest/download) *(high-speed global mirror network)*
-   - **Alternative (GitHub Releases Split Volumes)**:
-     Download [`revenant_os_1.2_build22.0.iso.001`](https://github.com/Fixitdaz/revenant-os/releases) and [`revenant_os_1.2_build22.0.iso.002`](https://github.com/Fixitdaz/revenant-os/releases), then join them:
+   - **GitHub Releases Split Volumes (Available Now)**:
+     Download [`revenant_os_1.2_build22.0.iso.001`](https://github.com/Fixitdaz/revenant-os/releases/tag/v1.2.0-build22.0), [`revenant_os_1.2_build22.0.iso.002`](https://github.com/Fixitdaz/revenant-os/releases/tag/v1.2.0-build22.0), `SHA256SUMS.txt`, and `SHA256SUMS.txt.minisig`, then join the split volumes:
      - **Windows (Command Prompt / PowerShell)**:
        ```cmd
        copy /b revenant_os_1.2_build22.0.iso.001 + revenant_os_1.2_build22.0.iso.002 revenant_os_1.2_build22.0.iso
@@ -132,6 +130,8 @@ Instead of relying on mandatory cloud subscriptions, external API keys, or accou
        ```bash
        cat revenant_os_1.2_build22.0.iso.001 revenant_os_1.2_build22.0.iso.002 > revenant_os_1.2_build22.0.iso
        ```
+   - **Single-File Full ISO (SourceForge)**:
+     `revenant_os_1.2_build22.0.iso` is coming to [SourceForge Files](https://sourceforge.net/projects/revenant-os/files/) once SourceForge File Release System (FRS) Ticket #28595 is restored and mirror-verified.
    - **Verify Checksum & Signature Before Flashing**:
      ```bash
      sha256sum -c SHA256SUMS.txt
@@ -180,8 +180,8 @@ Explore our dedicated documentation in the [`docs/`](./docs) directory:
 - [**17: Backup, Rescue & Sanitised Bug Reports**](./docs/17-BACKUP-AND-RESCUE.md) - Verified USB backup with restore instructions, read-only rescue inventory, and sanitised bug-report previews (`/backup`, `/bugreport`).
 - [**18: Release Engineering, Verification & SBOM**](./docs/18-RELEASE-ENGINEERING.md) - Checksum-verified OTA updates, `sha256sum -c` ISO/pack verification, `/verify`, SBOM, ISO size budget, minisign signing, and SSH defaults.
 - [**19: Repeatable VM & Hardware Checklist**](./docs/19-VM-TEST-CHECKLIST.md) - Pre-release verification checklist, automated test runner, and wiki/docs sync check.
-- [**20: Release & Upload Plan (Draft)**](./docs/20-RELEASE-PLAN.md) - SourceForge FRS `rsync` upload plan, mirror verification, and project page text draft.
-- [**Changelog (Draft)**](./CHANGELOG.md) and [**Local Wiki Drafts**](./wiki/Home.md) - Beta release notes and 13 synced wiki pages awaiting publication approval.
+- [**20: Release & Upload Plan**](./docs/20-RELEASE-PLAN.md) - SourceForge FRS `rsync` upload plan, mirror verification, and project page notes.
+- [**Changelog**](./CHANGELOG.md) and [**Operating Manual Wiki (SourceForge)**](https://sourceforge.net/p/revenant-os/wiki/Home/) - v1.2.0 Build 22.0 release notes and 22 published wiki pages (synced with [`wiki/Home.md`](./wiki/Home.md)).
 
 > **Verify Downloads:** Verify downloaded ISOs with `sha256sum -c SHA256SUMS.txt` and installed Revenant files with `revenant-verify` (`/verify`).
 
@@ -189,4 +189,4 @@ Explore our dedicated documentation in the [`docs/`](./docs) directory:
 
 ## 🛡️ License
 
-Revenant OS original configuration files, build scripts, custom tools, and documentation are released under the **MIT License** (see [LICENSE](./LICENSE)). Third-party Linux kernel components and upstream packages remain governed by their own respective licences (GPL, Apache, BSD, and vendor licences).
+Revenant OS original configuration files, build scripts, custom tools, and documentation are released under the **MIT License** (see [LICENSE](./LICENSE) and [NOTICE](./NOTICE)). Third-party Linux kernel components and upstream packages remain governed by their own respective licences (GPL, Apache, BSD, and vendor licences).
