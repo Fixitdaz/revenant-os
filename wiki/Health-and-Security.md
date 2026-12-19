@@ -1,6 +1,6 @@
-# Health and Security Dashboards **[Beta Channel]**
+# Health and Security Dashboards
 
-> **Channel Notice:** `/health` and `/security` are currently in the **Beta Channel** (`sudo revenant-update --beta`).
+[Home](./Home.md) | [Installation](./Installation.md) | [Command Reference](./Command-Reference.md) | [Troubleshooting](./Troubleshooting.md)
 
 ## Hardware Health Dashboard (`revenant-health` / `/hw` / `/health`)
 

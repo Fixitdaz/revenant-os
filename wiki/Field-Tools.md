@@ -1,6 +1,6 @@
-# Field and Navigation Tools (`revenant-field` / `/field`) **[Beta Channel]**
+# Field and Navigation Tools (`revenant-field` / `/field`)
 
-> **Channel Notice:** `revenant-field` is currently in the **Beta Channel** (`sudo revenant-update --beta`).
+[Home](./Home.md) | [Installation](./Installation.md) | [Command Reference](./Command-Reference.md) | [Troubleshooting](./Troubleshooting.md)
 
 Install the optional `field` pack (`~5 MB` download / `~11 MB` installed) for `viking`, `gpsd`, and `gpsd-clients`:
 

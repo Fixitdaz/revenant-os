@@ -1,5 +1,7 @@
 # Troubleshooting
 
+[Home](./Home.md) | [Installation](./Installation.md) | [Command Reference](./Command-Reference.md) | [Troubleshooting](./Troubleshooting.md)
+
 - **No browser found for Bugalugs Online (`Super+B`)**: Revenant OS looks for `vivaldi-stable`, `vivaldi`, `chromium`, `chromium-browser`, or `google-chrome` for isolated app mode, then falls back to `firefox`. Install Vivaldi or Chromium if missing.
 - **Captive portal or Muse login loop**: Open `https://muse.ai` once or visit a plain HTTP test page in regular Vivaldi to accept Wi-Fi captive portal terms. To clear a stuck Bugalugs browser session cleanly, remove `~/.local/share/revenant/bugalugs-browser`.
 - **Offline detection false positive**: Run `bugalugs --status` (or `/bugalugs status`) to inspect DNS/HTTPS reachability to `muse.ai`. Use `bugalugs --local` to launch the local offline agent immediately.

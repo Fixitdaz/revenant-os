@@ -1,6 +1,6 @@
-# Optional Role Packs (`revenant-packs`) **[Beta Channel]**
+# Optional Role Packs (`revenant-packs`)
 
-> **Channel Notice:** `revenant-packs` is currently in the **Beta Channel** (`sudo revenant-update --beta`) and ships in the upcoming new-year release.
+[Home](./Home.md) | [Installation](./Installation.md) | [Command Reference](./Command-Reference.md) | [Troubleshooting](./Troubleshooting.md)
 
 Revenant OS uses a **Core plus Optional Packs** model to keep the base ISO lean under the 4.0 GiB ISO-9660 limit while giving you specialized tools only when you ask for them.
 

@@ -1,6 +1,6 @@
-# Bugalugs Online (Muse) **[Beta Channel]**
+# Bugalugs Online (Muse)
 
-> **Channel Notice:** Bugalugs Online is currently in the **Beta Channel** (`sudo revenant-update --beta`) and ships in the upcoming new-year release.
+[Home](./Home.md) | [Installation](./Installation.md) | [Command Reference](./Command-Reference.md) | [Troubleshooting](./Troubleshooting.md)
 
 Bugalugs Online connects you to Meta Muse at `https://muse.ai` in a dedicated desktop window while keeping your local Toughbook Qwen agent strictly offline and separate.
 

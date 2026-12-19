@@ -6,13 +6,14 @@ This document defines the upload plan once SourceForge File Release System (FRS)
 
 ## 1. Release Order & File List
 
-When SourceForge FRS returns, **the finished Build `21.2` release uploads first** before any `1.2.0` (Build `22.0`) new-year release:
+Build `21.2` is skipped. When SourceForge FRS is restored, **v1.2.0 (Build `22.0`)** uploads directly after offline `minisign` signatures are applied:
 
 | Priority | File | Size | SHA-256 | Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | `revenant_os_1.1_build21.2.iso` | `3,713,144,832` bytes (~3.46 GiB) | `26054a5d371ee204419516e2eb2afb0826778c48829160567c67809464875b9a` | Upload to SourceForge `v1.1-build21.2/` and set as default download; remove `build18.3` |
-| 2 | `SHA256SUMS.txt` | 299 bytes | Generated in repo root | Upload alongside ISO (plus `SHA256SUMS.txt.minisig` once offline key is created) |
-| 3 | `revenant_os_1.1_build21.2.iso.001` / `.002` | Split volumes (<2 GiB each) | `ae96c09d...` / `ad9cd703...` | Already published on GitHub Releases `v1.1-build21.2` as fallback |
+| 1 | `revenant_os_1.2_build22.0.iso` | `3,713,312,768` bytes (~3.46 GiB) | `7d9ebfc40cf8994d3c4b2a31214c7a0978abbc93084f4c1b820c88718f564255` | Upload to SourceForge `v1.2-build22.0/` and set as default download; remove `build18.3` |
+| 2 | `SHA256SUMS.txt` + `SHA256SUMS.txt.minisig` | `297` bytes (signed `.minisig` pending Daz) | Verified with `sha256sum -c SHA256SUMS.txt` | Upload alongside ISO |
+| 3 | `revenant_os_1.2_build22.0.iso.001` | `1,992,294,400` bytes (~1.86 GiB) | `5d995275648cff45a97dab509f57a4b09dc9c11421c237235737d15d5421176c` | GitHub Releases `v1.2-build22.0` split volume 1 |
+| 4 | `revenant_os_1.2_build22.0.iso.002` | `1,721,018,368` bytes (~1.60 GiB) | `611b227eacc1f551f12d8686c6c105e06ad9ca6def953be98b9417813a71eacd` | GitHub Releases `v1.2-build22.0` split volume 2 |
 
 ---
 
@@ -22,15 +23,15 @@ Upload to SourceForge FRS with `rsync` resume support:
 
 ```bash
 rsync -avP --partial --progress -e "ssh" \
-  revenant_os_1.1_build21.2.iso SHA256SUMS.txt \
-  fixitdaz@frs.sourceforge.net:/home/frs/project/revenant-os/v1.1-build21.2/
+  revenant_os_1.2_build22.0.iso SHA256SUMS.txt SHA256SUMS.txt.minisig \
+  fixitdaz@frs.sourceforge.net:/home/frs/project/revenant-os/v1.2-build22.0/
 ```
 
 Verify the uploaded mirror after SourceForge finishes syncing:
 
 ```bash
-curl -fsSL -L "https://sourceforge.net/projects/revenant-os/files/v1.1-build21.2/SHA256SUMS.txt/download" -o /tmp/sf_sums.txt
-curl -fsSL -L "https://sourceforge.net/projects/revenant-os/files/v1.1-build21.2/revenant_os_1.1_build21.2.iso/download" | sha256sum
+curl -fsSL -L "https://sourceforge.net/projects/revenant-os/files/v1.2-build22.0/SHA256SUMS.txt/download" -o /tmp/sf_sums.txt
+curl -fsSL -L "https://sourceforge.net/projects/revenant-os/files/v1.2-build22.0/revenant_os_1.2_build22.0.iso/download" | sha256sum
 grep "$(sha256sum /tmp/sf_sums.txt >/dev/null && awk '{print $1}' /tmp/sf_sums.txt | head -n1)" /tmp/sf_sums.txt
 ```
 

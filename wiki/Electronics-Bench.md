@@ -1,6 +1,6 @@
-# Electronics Bench Suite (`revenant-bench`) **[Beta Channel]**
+# Electronics Bench Suite (`revenant-bench`)
 
-> **Channel Notice:** `revenant-bench` and interactive bench mode are currently in the **Beta Channel** (`sudo revenant-update --beta`).
+[Home](./Home.md) | [Installation](./Installation.md) | [Command Reference](./Command-Reference.md) | [Troubleshooting](./Troubleshooting.md)
 
 All `revenant-bench` calculators and lookups are deterministic Python tools running offline. The language model explains concepts; the calculator handles the maths.
 

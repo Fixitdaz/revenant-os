@@ -196,7 +196,7 @@ class TestPhase4B(unittest.TestCase):
             buf = io.StringIO()
             with mock.patch.object(verify_mod, "sha256_file", side_effect=fake_sha):
                 with contextlib.redirect_stdout(buf):
-                    rc = verify_mod.cmd_check(sums, root, False, REPO_ROOT / "keys/revenant-release.pub.example")
+                    rc = verify_mod.cmd_check(sums, root, False, REPO_ROOT / "keys/revenant-release.pub")
             out = buf.getvalue()
             self.assertEqual(rc, 1)
             self.assertIn("MODIFIED:   1", out)
@@ -221,7 +221,7 @@ class TestPhase4B(unittest.TestCase):
                 dest.chmod(mode)
                 self.assertEqual(dest.stat().st_mode & 0o777, mode)
 
-            rc = verify_mod.cmd_check(sums, root, True, REPO_ROOT / "keys/revenant-release.pub.example")
+            rc = verify_mod.cmd_check(sums, root, True, REPO_ROOT / "keys/revenant-release.pub")
             self.assertEqual(rc, 0)
 
 

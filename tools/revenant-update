@@ -3731,6 +3731,7 @@ sync_bugalugs_asset "tools/revenant-build-record" "/usr/local/bin/revenant-build
 sync_bugalugs_asset "tools/revenant-update" "/usr/local/bin/revenant-update" "0755"
 mkdir -p /etc/revenant
 sync_bugalugs_asset "keys/revenant-release.pub.example" "/etc/revenant/minisign.pub.example" "0644"
+sync_bugalugs_asset "keys/revenant-release.pub" "/etc/revenant/minisign.pub" "0644"
 [ -s "$OTA_SUMS_FILE" ] && cp -f "$OTA_SUMS_FILE" /usr/share/revenant/OTA-SHA256SUMS && chmod 0644 /usr/share/revenant/OTA-SHA256SUMS
 sync_bugalugs_asset "packs/electronics/parts_db.json" "/usr/share/revenant/electronics/parts_db.json" "0644"
 sync_bugalugs_asset "packs/electronics/parts_db.json" "/usr/share/revenant/packs/electronics/parts_db.json" "0644"

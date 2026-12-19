@@ -7,10 +7,10 @@ if [ "$EUID" -ne 0 ]; then
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-WORKSPACE_DIR="/var/tmp/toughbook_rebuild_1_1"
-PATCH_ROOT="/var/tmp/patch_root_1_1"
+WORKSPACE_DIR="/var/tmp/toughbook_rebuild_1_2"
+PATCH_ROOT="/var/tmp/patch_root_1_2"
 ISO_SOURCE="$SCRIPT_DIR/revenant_os_toughbook_v15_5.iso"
-ISO_TARGET="$SCRIPT_DIR/revenant_os_1.1_build21.2.iso"
+ISO_TARGET="$SCRIPT_DIR/revenant_os_1.2_build22.0.iso"
 ISO_ALIAS="$SCRIPT_DIR/revenant_os_latest.iso"
 CACHE_DIR="/var/tmp/revenant_cache"
 
@@ -3167,6 +3167,12 @@ done
 if [ -f "$SCRIPT_DIR/keys/revenant-release.pub.example" ]; then
   mkdir -p "$PATCH_ROOT/etc/revenant"
   cp -f "$SCRIPT_DIR/keys/revenant-release.pub.example" "$PATCH_ROOT/etc/revenant/minisign.pub.example"
+  chmod 0644 "$PATCH_ROOT/etc/revenant/minisign.pub.example"
+fi
+if [ -f "$SCRIPT_DIR/keys/revenant-release.pub" ]; then
+  mkdir -p "$PATCH_ROOT/etc/revenant"
+  cp -f "$SCRIPT_DIR/keys/revenant-release.pub" "$PATCH_ROOT/etc/revenant/minisign.pub"
+  chmod 0644 "$PATCH_ROOT/etc/revenant/minisign.pub"
 fi
 if [ -f "$SCRIPT_DIR/OTA-SHA256SUMS" ]; then
   cp -f "$SCRIPT_DIR/OTA-SHA256SUMS" "$PATCH_ROOT/usr/share/revenant/OTA-SHA256SUMS"
@@ -3849,7 +3855,7 @@ zenity --question --title="Confirm Installation" \
   --ok-label="Yes, Erase & Install" --cancel-label="Cancel" || exit 0
 
 LOG="/tmp/revenant_install.log"
-echo "=== Revenant OS 1.1 (Build 20.4) Installation Started ===" > "$LOG"
+echo "=== Revenant OS 1.2 (Build 22.0) Installation Started ===" > "$LOG"
 date >> "$LOG"
 
 (
@@ -4223,7 +4229,7 @@ insmod ext2
 set root='hd0,msdos1'
 search --no-floppy --fs-uuid --set=root $UUID
 
-menuentry "Revenant OS 1.1 (Build 20.4) - Agentic Linux" --class debian --class gnu-linux --class gnu --class os {
+menuentry "Revenant OS 1.2 (Build 22.0) - Agentic Linux" --class debian --class gnu-linux --class gnu --class os {
     insmod gzio
     insmod part_msdos
     insmod ext2
@@ -4232,7 +4238,7 @@ menuentry "Revenant OS 1.1 (Build 20.4) - Agentic Linux" --class debian --class 
     initrd /boot/$INITRD
 }
 
-menuentry "Revenant OS 1.1 (Build 20.4) (Recovery Mode)" --class debian --class gnu-linux --class gnu --class os {
+menuentry "Revenant OS 1.2 (Build 22.0) (Recovery Mode)" --class debian --class gnu-linux --class gnu --class os {
     insmod gzio
     insmod part_msdos
     insmod ext2
@@ -4256,11 +4262,11 @@ umount -l /mnt/target/dev 2>/dev/null || true
 umount -l /mnt/target 2>/dev/null || true
 
 echo "100"; echo "# Installation Complete!"
-) | zenity --progress --title="Installing Revenant OS 1.1 (Build 21.2)" --text="Starting installation..." --percentage=0 --auto-close
+) | zenity --progress --title="Installing Revenant OS 1.2 (Build 22.0)" --text="Starting installation..." --percentage=0 --auto-close
 
 if [ -f "$LOG" ] && grep -iq "Installing for i386-pc platform" "$LOG"; then
   zenity --info --title="Success" \
-    --text="<b>Revenant OS 1.1 (Build 21.2) has been successfully installed to $DRIVE!</b>\n\nYou can now reboot and remove the USB drive."
+    --text="<b>Revenant OS 1.2 (Build 22.0) has been successfully installed to $DRIVE!</b>\n\nYou can now reboot and remove the USB drive."
 else
   zenity --error --title="Error" \
     --text="An error occurred during installation. Check /tmp/revenant_install.log or the target drive."
@@ -4310,7 +4316,11 @@ mount --bind /proc "$PATCH_ROOT/proc" 2>/dev/null || true
 mount --bind /sys "$PATCH_ROOT/sys" 2>/dev/null || true
 mount --bind /dev "$PATCH_ROOT/dev" 2>/dev/null || true
 cp /etc/resolv.conf "$PATCH_ROOT/etc/resolv.conf" 2>/dev/null || true
-DEBIAN_FRONTEND=noninteractive chroot "$PATCH_ROOT" bash -c "apt-get -o Acquire::http::Timeout=15 update -qq && apt-get -o Acquire::http::Timeout=15 install -y --no-install-recommends libhamlib-utils rtl-sdr direwolf gpsd gpsd-clients chrony && apt-get clean && rm -rf /var/lib/apt/lists/*" >/dev/null 2>&1 || true
+mkdir -p "$PATCH_ROOT/usr/sbin"
+printf '#!/bin/sh\nexit 101\n' > "$PATCH_ROOT/usr/sbin/policy-rc.d"
+chmod +x "$PATCH_ROOT/usr/sbin/policy-rc.d"
+DEBIAN_FRONTEND=noninteractive timeout 180 chroot "$PATCH_ROOT" bash -c "apt-get -o Acquire::http::Timeout=15 update -qq && apt-get -o Acquire::http::Timeout=15 install -y --no-install-recommends libhamlib-utils rtl-sdr direwolf gpsd gpsd-clients chrony && apt-get clean && rm -rf /var/lib/apt/lists/*" </dev/null >/dev/null 2>&1 || true
+rm -f "$PATCH_ROOT/usr/sbin/policy-rc.d"
 umount -l "$PATCH_ROOT/dev" 2>/dev/null || true
 umount -l "$PATCH_ROOT/sys" 2>/dev/null || true
 umount -l "$PATCH_ROOT/proc" 2>/dev/null || true
@@ -4352,12 +4362,12 @@ if background_image /boot/grub/splash.png; then
   set color_highlight=cyan/black
 fi
 
-menuentry "Revenant OS 1.1 (Build 21.2) - Unified Field Agent (Offline Voice + Local 3B + OpenViking Memory)" {
+menuentry "Revenant OS 1.2 (Build 22.0) - Unified Field Agent (Offline Voice + Local AI + OpenViking Memory)" {
     linux /live/vmlinuz boot=live components username=user hostname=revenant quiet splash
     initrd /live/initrd.img
 }
 
-menuentry "Revenant OS 1.1 (Build 21.2) (Safe Graphics / Failsafe)" {
+menuentry "Revenant OS 1.2 (Build 22.0) (Safe Graphics / Failsafe)" {
     linux /live/vmlinuz boot=live components username=user hostname=revenant nomodeset
     initrd /live/initrd.img
 }
@@ -4393,9 +4403,9 @@ if [ -x "$SCRIPT_DIR/tools/revenant-build-record" ]; then
   python3 "$SCRIPT_DIR/tools/revenant-build-record" --repo "$SCRIPT_DIR" --out-dir "$SCRIPT_DIR/docs/build-records" --models-dir "$PATCH_ROOT/opt/models" --dpkg-status "$PATCH_ROOT/var/lib/dpkg/status" --squashfs-bytes "$SQFS_BYTES" 2>/dev/null || true
 fi
 
-echo "[*] Building 1.1 Build 21.2 ISO with hybrid bootloader..."
-TMP_ISO="/var/tmp/revenant_os_1.1_build21.2.iso"
-grub-mkrescue -o "$TMP_ISO" "$WORKSPACE_DIR/image" --product-name="Revenant OS" --product-version="1.1 (Build 21.2)"
+echo "[*] Building 1.2 Build 22.0 ISO with hybrid bootloader..."
+TMP_ISO="/var/tmp/revenant_os_1.2_build22.0.iso"
+grub-mkrescue -o "$TMP_ISO" "$WORKSPACE_DIR/image" --product-name="Revenant OS" --product-version="1.2 (Build 22.0)"
 cp -f "$TMP_ISO" "$ISO_TARGET"
 cp -f "$TMP_ISO" "$ISO_ALIAS"
 rm -f "$TMP_ISO"
@@ -4403,6 +4413,6 @@ rm -f "$TMP_ISO"
 echo "[*] Cleaning up workspace..."
 rm -rf "$WORKSPACE_DIR" "$PATCH_ROOT"
 
-echo "[*] Build Complete! Revenant OS 1.1 (Build 21.2) ISO ready at: $ISO_TARGET"
+echo "[*] Build Complete! Revenant OS 1.2 (Build 22.0) ISO ready at: $ISO_TARGET"
 ls -lh "$ISO_TARGET" "$ISO_ALIAS"
 

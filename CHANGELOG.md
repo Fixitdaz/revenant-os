@@ -1,13 +1,7 @@
-# Revenant OS Changelog & New-Year Release Notes (Draft)
+# Revenant OS v1.2.0 (Build 22.0) Release Notes
 
 > [!NOTE]
-> **Draft Notice:** These release notes summarize all beta work ready for the upcoming new-year release. Current stable `version.json` remains at **v1.1.0 (Build 21.2)** until final testing and sign-off are complete.
-
-## Proposed Next Version & Build Number
-
-- **Proposed Version:** `1.2.0`
-- **Proposed Build:** `22.0`
-- **Reasoning:** Build `21.2` was the final `1.1.x` minor release (adding Ham Radio and clean-room fixes). The beta cycle introduced major user-facing subsystems: Bugalugs Online (`muse.ai`), the Core + Optional Packs architecture (`revenant-packs`), the First-Run Setup Wizard (`revenant-first-run`), the Electronics Bench Suite (`revenant-bench`), Health & Security Dashboards, Field & Accessibility suites, verified USB backup, and checksum-verified OTA updates. Incrementing to **`1.2.0` (Build `22.0`)** signals a major feature milestone cleanly while preserving backward OTA compatibility.
+> **Release Candidate Status:** Version `1.2.0` (Build `22.0`) supersedes the unuploaded Build `21.2` release and ships all Phase 1 through Phase 4B features. Signing, tagging, and SourceForge/GitHub upload await final ISO verification and offline `minisign` signatures.
 
 ---
 

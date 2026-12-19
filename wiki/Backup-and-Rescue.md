@@ -1,6 +1,6 @@
-# Backup, Rescue & Sanitised Bug Reports **[Beta Channel]**
+# Backup, Rescue & Sanitised Bug Reports
 
-> **Channel Notice:** `revenant-backup`, `revenant-bugreport`, and the `rescue` pack are currently in the **Beta Channel** (`sudo revenant-update --beta`).
+[Home](./Home.md) | [Installation](./Installation.md) | [Command Reference](./Command-Reference.md) | [Troubleshooting](./Troubleshooting.md)
 
 ## USB Backup Wizard (`revenant-backup usb` / `/backup usb`)
 

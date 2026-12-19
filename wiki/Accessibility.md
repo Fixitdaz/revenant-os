@@ -1,6 +1,6 @@
-# Accessibility & Assistive Suite (`revenant-a11y` / `/a11y`) **[Beta Channel]**
+# Accessibility & Assistive Suite (`revenant-a11y` / `/a11y`)
 
-> **Channel Notice:** `revenant-a11y` and the `accessibility` pack are currently in the **Beta Channel** (`sudo revenant-update --beta`).
+[Home](./Home.md) | [Installation](./Installation.md) | [Command Reference](./Command-Reference.md) | [Troubleshooting](./Troubleshooting.md)
 
 ## Built-In vs. Optional Accessibility Pack
 

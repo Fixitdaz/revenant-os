@@ -1,13 +1,15 @@
 # Installation
 
+[Home](./Home.md) | [Installation](./Installation.md) | [Command Reference](./Command-Reference.md) | [Troubleshooting](./Troubleshooting.md)
+
 ## 1. Download & Verify Your ISO
 
-Download `revenant_os_1.1_build21.2.iso` (or the `.001` + `.002` split files from GitHub Releases) along with `SHA256SUMS.txt`.
+Download `revenant_os_1.2_build22.0.iso` (or the `.001` + `.002` split files from GitHub Releases) along with `SHA256SUMS.txt`.
 
 If you downloaded split volumes on Linux/WSL, combine them first:
 
 ```bash
-cat revenant_os_1.1_build21.2.iso.* > revenant_os_1.1_build21.2.iso
+cat revenant_os_1.2_build22.0.iso.* > revenant_os_1.2_build22.0.iso
 ```
 
 Verify the checksum before flashing a USB drive:
@@ -23,7 +25,7 @@ Only continue if `sha256sum` prints `OK`.
 Use **BalenaEtcher**, **Rufus** (DD Image mode), or `dd` on Linux:
 
 ```bash
-sudo dd if=revenant_os_1.1_build21.2.iso of=/dev/sdX bs=4M status=progress oflag=sync
+sudo dd if=revenant_os_1.2_build22.0.iso of=/dev/sdX bs=4M status=progress oflag=sync
 ```
 
 Replace `/dev/sdX` with your actual USB stick device, not a partition like `/dev/sdX1`.
@@ -34,9 +36,9 @@ Replace `/dev/sdX` with your actual USB stick device, not a partition like `/dev
 2. Select the USB drive to boot into the live session.
 3. Run the desktop installer (**Install Revenant OS to Hard Drive**) when you are ready to write to internal disk. You will choose your own username and password during installation.
 
-## 4. First-Run Setup Wizard **[Beta Channel]**
+## 4. First-Run Setup Wizard
 
-On beta builds, `revenant-first-run` starts automatically on your first login (or later via `/wizard` in `revenant-agent`):
+On v1.2.0 (Build 22.0), `revenant-first-run` starts automatically on your first login (or later via `/wizard` in `revenant-agent`):
 - Select your field roles (`General`, `Ham Radio`, `Mechanic`, `Electronics`, `Sysadmin`, `Field`, etc.) with pack sizes shown before confirmation.
 - Set language, keyboard, units, and time zone.
 - Test your microphone and Piper voice.

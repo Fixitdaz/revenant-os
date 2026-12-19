@@ -69,5 +69,10 @@ if grep -rnE "BEGIN (OPENSSH|RSA|EC|PGP|MINISIGN) PRIVATE KEY" tools/ docs/ pack
 fi
 
 echo "=== [7/7] version.json guard ==="
-git diff --exit-code version.json
+python3 - << 'PY'
+import json, pathlib
+v = json.loads(pathlib.Path("version.json").read_text(encoding="utf-8"))
+assert v["version"] == "1.2.0" and v["build"] == "22.0", f"Unexpected version.json: {v}"
+print("version.json verified: 1.2.0 Build 22.0")
+PY
 echo "All automated checks passed."

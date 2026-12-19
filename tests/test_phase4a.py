@@ -63,12 +63,12 @@ class TestPhase4AVerification(unittest.TestCase):
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(REPO_ROOT / rel_posix, dest)
 
-            self.assertEqual(verify_mod.cmd_check(sums, root, True), 0)
+            self.assertEqual(verify_mod.cmd_check(sums, root, True, REPO_ROOT / "keys/revenant-release.pub"), 0)
 
             # Deliberately tamper with one installed file
             tampered = root / "usr/local/bin/revenant-verify"
             tampered.write_text("# tampered\n", encoding="utf-8")
-            self.assertEqual(verify_mod.cmd_check(sums, root, True), 1)
+            self.assertEqual(verify_mod.cmd_check(sums, root, True, REPO_ROOT / "keys/revenant-release.pub"), 1)
 
     def test_corrupted_ota_download_refused_and_live_preserved(self):
         with tempfile.TemporaryDirectory() as td:

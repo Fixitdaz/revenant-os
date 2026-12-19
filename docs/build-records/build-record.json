@@ -1,0 +1,68 @@
+{
+  "generated_utc": "2026-12-19T11:56:49Z",
+  "git_commit": "unavailable",
+  "git_branch": "unavailable",
+  "git_dirty": false,
+  "version": {
+    "os_name": "Revenant OS",
+    "version": "1.2.0",
+    "build": "22.0",
+    "display": "Revenant OS 1.2 (Build 22.0 - Bugalugs Online, Optional Packs & Electronics Bench)",
+    "channel": "beta",
+    "target_hardware": "Panasonic Toughbook CF-52 & Field Laptops",
+    "release_date": "2026-12-19",
+    "kernel": "6.1.0-50-amd64",
+    "local_inference": {
+      "engine": "llama-server",
+      "model": "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf",
+      "optional_model": "qwen2.5-coder-3b-instruct-q4_k_m.gguf",
+      "model_gating": "1.5B ships in ISO; 3B optional with >= 6 GB RAM and user confirmation",
+      "port": 8080,
+      "context_size": 4096
+    },
+    "agent_core": {
+      "revenant_agent": "unified-multi-persona-voice",
+      "specialized_personas": [
+        "mechanic",
+        "electronics",
+        "sysadmin",
+        "ham"
+      ],
+      "agent_reach": "active",
+      "whisper_stt": "whisper.cpp-tiny.en",
+      "piper_tts": "2023.11.14-2",
+      "open_interpreter": "latest",
+      "openviking": "active",
+      "omniroute": "on-demand"
+    }
+  },
+  "builder": {
+    "system": "Linux",
+    "release": "5.10.102.1-microsoft-standard-WSL2",
+    "machine": "x86_64",
+    "python": "3.13.7"
+  },
+  "dpkg_package_count": 1426,
+  "dpkg_manifest_sha256": "395e4eaf24797eddf99adfeb23992366165b063180fd87307880465b7713f481",
+  "models": [
+    {
+      "file": "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf",
+      "size_bytes": 1117320768,
+      "sha256": "cc324af070c2ecbfd324a30884d2f951a7ff756aba85cb811a6ec436933bb046"
+    }
+  ],
+  "squashfs_bytes": 3629424640,
+  "reproducibility": {
+    "is_bit_for_bit_reproducible": false,
+    "pinned": [
+      "Git commit and branch",
+      "OTA-SHA256SUMS and packs/checksums.sha256",
+      "Embedded revenant-agent SHA-256 parity"
+    ],
+    "unpinned_variance_sources": [
+      "Live Debian Bookworm APT repository versions at build time",
+      "SquashFS and ISO-9660 filesystem timestamps (no SOURCE_DATE_EPOCH clamping in live patch)",
+      "Unpinned upstream tarball/model URLs (llama.cpp, Piper, Whisper, Qwen GGUFs)"
+    ]
+  }
+}

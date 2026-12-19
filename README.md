@@ -14,8 +14,8 @@
 > **Sovereign, Local-First Agentic AI Linux Operating System for Panasonic Toughbooks & Field Laptops**
 
 [![SourceForge Rising Star](https://img.shields.io/badge/SourceForge-Rising_Star_Award_Winner-gold?style=for-the-badge&logo=sourceforge)](https://sourceforge.net/projects/revenant-os/)
-[![Build Status](https://img.shields.io/badge/build-1.1_Build_21.2_Stable-00f0ff?style=for-the-badge&logo=linux)](https://github.com/Fixitdaz/revenant-os/releases)
-[![Download ISO](https://img.shields.io/badge/SourceForge-Download_Full_ISO_(2.85GB)-orange?style=for-the-badge&logo=sourceforge)](https://sourceforge.net/projects/revenant-os/files/latest/download)
+[![Build Status](https://img.shields.io/badge/build-1.2_Build_22.0-00f0ff?style=for-the-badge&logo=linux)](https://github.com/Fixitdaz/revenant-os/releases)
+[![Download ISO](https://img.shields.io/badge/SourceForge-Download_Full_ISO_(3.46_GiB)-orange?style=for-the-badge&logo=sourceforge)](https://sourceforge.net/projects/revenant-os/files/latest/download)
 [![Target](https://img.shields.io/badge/Hardware-Panasonic_Toughbook_CF--52-ff007f?style=for-the-badge&logo=panasonic)](https://github.com/Fixitdaz/revenant-os)
 [![Base](https://img.shields.io/badge/Kernel-Linux_6.1_Debian_Bookworm-purple?style=for-the-badge&logo=debian)](https://github.com/Fixitdaz/revenant-os)
 [![Local Engine](https://img.shields.io/badge/Local_LLM-Qwen2.5--Coder--3B_via_llama--server-brightgreen?style=for-the-badge)](https://github.com/Fixitdaz/revenant-os)
@@ -23,14 +23,19 @@
 [![Release Channels](https://img.shields.io/badge/Channels-Stable_&_Beta-blue?style=for-the-badge)](https://github.com/Fixitdaz/revenant-os)
 
 > [!IMPORTANT]
-> **Revenant OS 1.1 (Build 21.2) Stable Release — Amateur Radio, Master Mechanic & Field Commander Edition**  
-> Revenant OS 1.1 (Build 21.2) is the official **Stable (`main`)** release! Existing ISO installs upgrade directly over-the-air via `sudo revenant-update`:
-> - **Multi-Persona Field Agent (`revenant-agent`)**: Switch between `/general`, `/mechanic`, `/electronics`, `/sysadmin`, and `/ham` (`ham` CLI), powered by local offline `Qwen2.5-Coder-3B` (`/local`) or on-demand `OmniRoute` free-tier cloud routing (`/cloud`).
-> - **Amateur Radio / Ham Field Operator Suite**: `/solar` (live NOAA/HamQSL HF propagation), `/grid` & `/dist` (offline Maidenhead distance & beam bearings), `/band` (UK Ofcom / Region 1 band plans & dipole/vertical cut calculator), `/call` (DXCC lookup), `/qso` (ADIF 3.1.4 logger in `~/Ham-Logs/`), `/rig` (CAT/SDR/clock sweep), plus `wsjtx`, `fldigi`, `direwolf`, `rtl-sdr`, `gqrx-sdr`, `hamlib`, `chirp`, `gpsd`, and `chrony`. See [**08: Amateur Radio Suite**](./docs/08-AMATEUR-RADIO-SUITE.md).
-> - **Field Commander UX**: Live bottom telemetry HUD, Fish-style predictive text, standard clipboard shortcuts (`Ctrl+C/V/X/Z`, `Ctrl+Q` exit), `/kamikaze` autonomous execution with destructive-command `YES` guardrails & ANSI prompt sanitization, `/handsfree` workshop voice loop, `/hw` & `/diag` hardware/serial sweep, `/compact` & `/save`/`/load` sessions, `@/path/to/file` tagging, and 9 offline field skill packs (`/skills`).
-> - **Master Mechanic & Diagnostic Suite**: Offline **28,220+ OBD-II/OEM DTC database** (`/dtc`), **UK DVSA MOT History API** (`/mot`), **NHTSA VIN & Recalls** (`/vin`, `/recalls`), private **Bring-Your-Own-Manual** PDF indexer (`/manual`), **Operation CHARM** connector (`/charm`), and offline OTA rollback (`sudo revenant-update --rollback`). See [**07: Master Mechanic & Diagnostic Suite**](./docs/07-MASTER-MECHANIC-SUITE.md).
-> - **Bugalugs Online (Muse) (Beta)**: Launch your personal Meta Muse agent at `https://muse.ai` via `Super+B` (XFCE/i3), desktop icon, `bugalugs`, or `/bugalugs` (`/bugalugs status`) inside `revenant-agent` using an isolated Vivaldi profile (`~/.local/share/revenant/bugalugs-browser`), with honest fallback to `Revenant Local Agent (Offline)` and optional `bugalugs-bridge` Tailscale setup (`sudo revenant-update --beta`). See [**09: Bugalugs Online (Muse)**](./docs/09-BUGALUGS-ONLINE.md).
-> - **Core + Optional Packs & First-Run Wizard (Beta Phase 1)**: Lean base image with `revenant-packs` (checksum-verified `ham`, `mechanic`, `electronics`, `sysadmin` packs), RAM-aware model gating, Ham OTA gating, and `revenant-first-run` setup wizard. See [**10: Beta Roadmap**](./docs/10-BETA-ROADMAP.md), [**11: Optional Packs**](./docs/11-PACKS.md), and [**12: First-Run Wizard**](./docs/12-FIRST-RUN.md).
+> **Revenant OS 1.2 (Build 22.0 Beta / Release Candidate) — Bugalugs Online, Optional Packs, Electronics Bench & Verified OTA**  
+> **Build 21.2 is skipped.** Features below are marked **Beta** until the v1.2.0 Build 22.0 ISO is uploaded. Existing ISO installs test via `sudo revenant-update --beta`:
+> - **Multi-Persona Field Agent (`revenant-agent`)**: Switch between `/general`, `/mechanic`, `/electronics`, `/sysadmin`, and `/ham` (`ham` CLI), powered by local offline `Qwen2.5-Coder` (`/local`, `1.5B` in base ISO; `3B` optional with >= 6 GB RAM and your confirmation) or optional on-demand `OmniRoute` cloud routing (`/cloud`, off until chosen). Local mode sends nothing over the network; see [Privacy](./wiki/Privacy.md).
+> - **Safety Guardrails (`/kamikaze`)**: Commands require confirmation by default, and destructive commands require typed `YES`. Autonomous `/kamikaze` chaining is opt-in (`/kamikaze on` / `off`).
+> - **New Commands (Beta until 22.0 upload)**:
+>   - `revenant-verify check` — verify installed Revenant OS files against `OTA-SHA256SUMS` and detached `minisign` signatures (verified with `/etc/revenant/minisign.pub`)
+>   - `revenant-sbom` — generate the Software Bill of Materials (`SBOM.md`, `sbom-spdx.json`, `LICENCE-SUMMARY.md`)
+>   - `revenant-build-record` — record build inputs, package/model checksums, and reproducibility info
+>   - `/bench` — enter deterministic Electronics Bench Mode inside `revenant-agent`
+>   - `/health` — view the 10-second Toughbook hardware & SMART health dashboard
+>   - `/security` — inspect UFW, listening ports, SSH state (disabled by default on new installs; key-only + UFW rate limit when enabled), what leaves this machine, and confirmed file wipe
+>   - `/models` — list, benchmark, select, download, or delete local GGUF models
+> - **Full Beta Suite**: **Bugalugs Online** (`Super+B`), **Optional Role Packs** (`revenant-packs`), **First-Run Setup Wizard** (`revenant-first-run`), **Field & Accessibility Suites** (`/field`, `/a11y`), and **USB Backup & Sanitised Bug Reports** (`/backup`, `/bugreport`). See the [**21-Page Wiki Manual**](./wiki/Home.md) and [**09–20 Docs**](./docs/18-RELEASE-ENGINEERING.md).
 
 ---
 
@@ -58,8 +63,8 @@ Instead of relying on mandatory cloud subscriptions, external API keys, or accou
 
 ### 3. 🤖 Autonomous Field Agents Ready Out-of-the-Box
 - **Revenant Custom Agent (`revenant-agent`)**: A native, ultra-lightweight autonomous agent written in Python, engineered specifically for Toughbook dual-core CPUs:
-  - **Specialized Personas & Dual Engines**: `/general`, `/mechanic`, `/electronics`, `/sysadmin`, `/ham` running on local offline `Qwen2.5-Coder-3B` (`/local`) or on-demand `OmniRoute` cloud routing (`/cloud`).
-  - **Tool Execution & Safety Guardrails**: `[EXEC]`, `[READ]`, `[WRITE]`, `[FETCH]`, `[DTC]`, `[MANUAL]`, `[SOLAR]`, `[GRID]`, `[BAND]`, `[CALL]` with `[Y/n]` confirmation, `/kamikaze` autonomous mode, ANSI prompt sanitization, and destructive-command `YES` safety guardrails.
+  - **Specialized Personas & Dual Engines**: `/general`, `/mechanic`, `/electronics`, `/sysadmin`, `/ham` running on local offline `Qwen2.5-Coder` (`/local`: `1.5B` in base ISO; `3B` optional with >= 6 GB RAM + confirmation) or optional on-demand `OmniRoute` cloud routing (`/cloud`, off until chosen).
+  - **Tool Execution & Safety Guardrails**: `[EXEC]`, `[READ]`, `[WRITE]`, `[FETCH]`, `[DTC]`, `[MANUAL]`, `[SOLAR]`, `[GRID]`, `[BAND]`, `[CALL]` require confirmation by default, and destructive commands require typed `YES`. Autonomous `/kamikaze` chaining is opt-in.
   - **Live HUD, Voice & Field Tools**: Persistent bottom telemetry bar, `/handsfree` workshop voice loop, `/mic` Whisper STT, `/voice` Piper TTS, `/hw` & `/diag` hardware/serial sweep, `/compact`, `/save`/`/load`, `@/path/to/file`, and `/skills`.
   - **Master Mechanic Suite**: `/dtc`, `/vin`, `/recalls`, `/mot`, `/manual`, and `/charm` — see [**07: Master Mechanic & Diagnostic Suite**](./docs/07-MASTER-MECHANIC-SUITE.md).
   - **Global Hotkeys**: Press `Super + M` (or `Ctrl + Alt + M`) for the local voice assistant, or `Super + B` for **Bugalugs Online (Muse)**.
@@ -77,7 +82,7 @@ Instead of relying on mandatory cloud subscriptions, external API keys, or accou
   - **On-the-Fly Switching**: Run `switch-to-i3` or `switch-to-xfce` in any terminal to switch environments instantly without rebooting.
 
 ### 5. 🚜 Panasonic Toughbook CF-52 Hardware Hardening & Security
-- **Hardened System Firewall (UFW)**: Pre-installed and active by default (`ufw status`). Configured to deny all unsolicited incoming connections while permitting outbound connections and SSH (`22/tcp`).
+- **Hardened System Firewall (UFW) & SSH Default**: Pre-installed and active by default (`ufw status`), denying all unsolicited incoming connections. On new Build 22.0 installs, `openssh-server` is installed but **disabled by default**; enabling it via the first-run wizard or `sudo revenant-security ssh enable` sets key-only login, disables password/root login, and applies UFW rate limiting on `22/tcp`. Existing installs keep their current SSH state over OTA.
 - **Legacy Graphics Acceleration**: Out-of-the-box configuration for Intel GMA 4500MHD / Intel HD graphics via `xserver-xorg-video-intel` and Mesa 3D DRI acceleration.
 - **Toughbook Hotkey & Chassis Drivers**: Automatic loading of `panasonic-laptop` kernel driver for hotkeys, brightness controls, battery sensors, and thermal management.
 - **Wireless Drivers**: Firmware for Intel PRO/Wireless & Centrino (`firmware-iwlwifi`), Atheros (`firmware-atheros`), Realtek, and Broadcom.
@@ -95,7 +100,7 @@ Instead of relying on mandatory cloud subscriptions, external API keys, or accou
   sudo revenant-update
   ```
 - **Dual Release Channels**:
-  - **Stable Channel** (default): Tracks verified production releases (`main` — Build 21.2):
+  - **Stable Channel** (default): Tracks verified production releases (`main` — Build 22.0):
     ```bash
     sudo revenant-update --stable
     ```
@@ -116,22 +121,28 @@ Instead of relying on mandatory cloud subscriptions, external API keys, or accou
 
 1. **Download the ISO**:
    - **Direct Full ISO (Single-Click Download)**:
-     👉 [**Download `revenant_os_1.1_build18.3.iso` from SourceForge**](https://sourceforge.net/projects/revenant-os/files/latest/download) *(2.85 GB — high-speed global mirror network)*
+     👉 [**Download `revenant_os_1.2_build22.0.iso` from SourceForge**](https://sourceforge.net/projects/revenant-os/files/latest/download) *(high-speed global mirror network)*
    - **Alternative (GitHub Releases Split Volumes)**:
-     Download [`revenant_os_1.1_build18.3.iso.001`](https://github.com/Fixitdaz/revenant-os/releases) and [`revenant_os_1.1_build18.3.iso.002`](https://github.com/Fixitdaz/revenant-os/releases), then join them:
+     Download [`revenant_os_1.2_build22.0.iso.001`](https://github.com/Fixitdaz/revenant-os/releases) and [`revenant_os_1.2_build22.0.iso.002`](https://github.com/Fixitdaz/revenant-os/releases), then join them:
      - **Windows (Command Prompt / PowerShell)**:
        ```cmd
-       copy /b revenant_os_1.1_build18.3.iso.001 + revenant_os_1.1_build18.3.iso.002 revenant_os_1.1_build18.3.iso
+       copy /b revenant_os_1.2_build22.0.iso.001 + revenant_os_1.2_build22.0.iso.002 revenant_os_1.2_build22.0.iso
        ```
      - **Linux / macOS**:
        ```bash
-       cat revenant_os_1.1_build18.3.iso.001 revenant_os_1.1_build18.3.iso.002 > revenant_os_1.1_build18.3.iso
+       cat revenant_os_1.2_build22.0.iso.001 revenant_os_1.2_build22.0.iso.002 > revenant_os_1.2_build22.0.iso
        ```
+   - **Verify Checksum & Signature Before Flashing**:
+     ```bash
+     sha256sum -c SHA256SUMS.txt
+     minisign -Vm SHA256SUMS.txt -P RWT3xUijARr0+hTnVZLHmZtvEYyZgBtM2Wo0Z+/slml4Iqs4F0kC5CLd
+     ```
+     *(Public key ships at `/etc/revenant/minisign.pub` and [`keys/revenant-release.pub`](./keys/revenant-release.pub). Earlier `build18.3` remains archived as an older release only.)*
 2. **Flash to USB**:
    - **Windows**: Use [Rufus](https://rufus.ie/) in *DD Mode* or [BalenaEtcher](https://etcher.balena.io/).
    - **Linux / macOS**:
      ```bash
-     sudo dd if=revenant_os_1.1_build18.3.iso of=/dev/sdX bs=4M status=progress conv=fsync
+     sudo dd if=revenant_os_1.2_build22.0.iso of=/dev/sdX bs=4M status=progress conv=fsync
      ```
 3. **Boot on Panasonic Toughbook CF-52**:
    - Insert USB into Toughbook USB port.

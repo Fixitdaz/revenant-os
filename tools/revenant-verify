@@ -25,6 +25,7 @@ DEFAULT_PUBKEY_SYSTEM = Path("/etc/revenant/minisign.pub")
 
 # Exact repo-relative -> system-relative path overrides
 SPECIAL_PATH_MAP: Dict[str, str] = {
+    "keys/revenant-release.pub": "etc/revenant/minisign.pub",
     "tools/bugalugs-offline.html": "usr/share/revenant/bugalugs-offline.html",
     "tools/revenant-first-run-autostart.desktop": "etc/xdg/autostart/revenant-first-run.desktop",
     "packs/checksums.sha256": "usr/share/revenant/packs/checksums.sha256",
@@ -76,6 +77,9 @@ def collect_repo_files(repo: Path) -> List[Path]:
     for img in ("revenant_bootsplash.png", "revenant_wallpaper.jpg", "revenant_logo.png"):
         if (repo / img).is_file():
             candidates.append(Path(img))
+
+    if (repo / "keys" / "revenant-release.pub").is_file():
+        candidates.append(Path("keys/revenant-release.pub"))
 
     return sorted(set(candidates), key=lambda x: x.as_posix())
 
