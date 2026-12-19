@@ -77,7 +77,7 @@ for arg in "$@"; do
       for bin_name in revenant-agent ai revenant-update bugalugs bugalugs-bridge revenant-packs revenant-first-run revenant-bench revenant-health revenant-security revenant-models bugalugs-handoff-init revenant-field revenant-a11y revenant-backup revenant-bugreport revenant-verify revenant-sbom revenant-build-record; do
         if [ -f "$BACKUP_DIR/$bin_name" ]; then
           cp -f "$BACKUP_DIR/$bin_name" "/usr/local/bin/$bin_name"
-          chmod +x "/usr/local/bin/$bin_name"
+          chmod 0755 "/usr/local/bin/$bin_name"
           echo -e "${GREEN}[✓] Restored /usr/local/bin/$bin_name${RESET}"
         elif [ -f "$BACKUP_DIR/absent_${bin_name//-/_}" ]; then
           rm -f "/usr/local/bin/$bin_name"
@@ -213,6 +213,7 @@ atomic_curl_download() {
   fi
   if [ "$rc" -eq 0 ] && [ -s "$part_file" ]; then
     mv -f "$part_file" "$dest"
+    chmod 0644 "$dest" 2>/dev/null || true
     return 0
   fi
   rm -f "$part_file"
@@ -292,7 +293,8 @@ if [ "$REVENANT_UPDATED" != "1" ]; then
     if [ -s "$TMP_UPDATER" ] && ! cmp -s "$TMP_UPDATER" "/usr/local/bin/revenant-update" 2>/dev/null; then
       if verify_sha256_from_manifest "tools/revenant-update" "$TMP_UPDATER"; then
         mv -f "$TMP_UPDATER" /usr/local/bin/revenant-update
-        chmod +x /usr/local/bin/revenant-update
+        chmod 0755 /usr/local/bin/revenant-update
+        chown root:root /usr/local/bin/revenant-update 2>/dev/null || true
         echo -e "${GREEN}[✓] OTA updater verified (SHA-256) and updated. Re-executing...${RESET}"
         export REVENANT_UPDATED=1
         exec /usr/local/bin/revenant-update "$@"
@@ -352,7 +354,7 @@ OTA_BACKUP_DIR="/var/backups/revenant-ota/latest"
 rm -rf "$OTA_BACKUP_DIR"
 mkdir -p "$OTA_BACKUP_DIR"
 chmod 700 /var/backups/revenant-ota
-for bin_name in revenant-agent ai revenant-update bugalugs bugalugs-bridge revenant-packs revenant-first-run revenant-bench revenant-health revenant-security revenant-models bugalugs-handoff-init revenant-field revenant-a11y revenant-backup revenant-bugreport; do
+for bin_name in revenant-agent ai revenant-update bugalugs bugalugs-bridge revenant-packs revenant-first-run revenant-bench revenant-health revenant-security revenant-models bugalugs-handoff-init revenant-field revenant-a11y revenant-backup revenant-bugreport revenant-verify revenant-sbom revenant-build-record; do
   if [ -f "/usr/local/bin/$bin_name" ]; then
     cp -f "/usr/local/bin/$bin_name" "$OTA_BACKUP_DIR/$bin_name"
   else
@@ -404,7 +406,7 @@ if [ -f /usr/share/applications/revenant-security.desktop ]; then
 else
   touch "$OTA_BACKUP_DIR/absent_security_desktop"
 fi
-for doc_name in 09-BUGALUGS-ONLINE.md 10-BETA-ROADMAP.md 11-PACKS.md 12-FIRST-RUN.md 13-ELECTRONICS-BENCH.md 14-HEALTH-AND-SECURITY.md 15-FIELD-TOOLS.md 16-ACCESSIBILITY.md 17-BACKUP-AND-RESCUE.md; do
+for doc_name in 09-BUGALUGS-ONLINE.md 10-BETA-ROADMAP.md 11-PACKS.md 12-FIRST-RUN.md 13-ELECTRONICS-BENCH.md 14-HEALTH-AND-SECURITY.md 15-FIELD-TOOLS.md 16-ACCESSIBILITY.md 17-BACKUP-AND-RESCUE.md 18-RELEASE-ENGINEERING.md 19-VM-TEST-CHECKLIST.md 20-RELEASE-PLAN.md; do
   if [ -f "/usr/local/share/doc/revenant-os/$doc_name" ]; then
     cp -f "/usr/local/share/doc/revenant-os/$doc_name" "$OTA_BACKUP_DIR/$doc_name"
   else
@@ -461,18 +463,10 @@ rm -f /etc/lightdm/lightdm-gtk-greeter.conf.d/*debian*.conf 2>/dev/null || true
 rm -f /usr/share/lightdm/lightdm-gtk-greeter.conf.d/*debian*.conf 2>/dev/null || true
 rm -f /etc/lightdm/lightdm-gtk-greeter.conf.d/01-revenant.conf 2>/dev/null || true
 
-# Download or install Revenant wallpaper & boot splash if missing (atomic temp download)
-if [ ! -f /usr/share/backgrounds/revenant_bootsplash.png ] || [ "$FORCE" = true ]; then
-  atomic_curl_download "$RAW_BASE/revenant_bootsplash.png" /usr/share/backgrounds/revenant_bootsplash.png || true
-fi
-if [ ! -f /usr/share/backgrounds/revenant_wallpaper.jpg ] || [ "$FORCE" = true ]; then
-  atomic_curl_download "$RAW_BASE/revenant_wallpaper.jpg" /usr/share/backgrounds/revenant_wallpaper.jpg || true
-fi
-
-# Deploy Revenant "R" Logo & Avatar for LightDM login box
-if [ ! -f /usr/share/icons/revenant-logo.png ] || [ "$FORCE" = true ]; then
-  atomic_curl_download "$RAW_BASE/revenant_logo.png" /usr/share/icons/revenant-logo.png || true
-fi
+# Download or install Revenant wallpaper, boot splash & logo via checksum-verified sync
+sync_bugalugs_asset "revenant_bootsplash.png" "/usr/share/backgrounds/revenant_bootsplash.png" "0644" || true
+sync_bugalugs_asset "revenant_wallpaper.jpg" "/usr/share/backgrounds/revenant_wallpaper.jpg" "0644" || true
+sync_bugalugs_asset "revenant_logo.png" "/usr/share/icons/revenant-logo.png" "0644" || true
 
 # Fallback base64 generation of Revenant "R" logo if download was empty
 if [ ! -s /usr/share/icons/revenant-logo.png ]; then
@@ -3734,6 +3728,7 @@ sync_bugalugs_asset "tools/revenant-bugreport" "/usr/local/bin/revenant-bugrepor
 sync_bugalugs_asset "tools/revenant-verify" "/usr/local/bin/revenant-verify" "0755"
 sync_bugalugs_asset "tools/revenant-sbom" "/usr/local/bin/revenant-sbom" "0755"
 sync_bugalugs_asset "tools/revenant-build-record" "/usr/local/bin/revenant-build-record" "0755"
+sync_bugalugs_asset "tools/revenant-update" "/usr/local/bin/revenant-update" "0755"
 mkdir -p /etc/revenant
 sync_bugalugs_asset "keys/revenant-release.pub.example" "/etc/revenant/minisign.pub.example" "0644"
 [ -s "$OTA_SUMS_FILE" ] && cp -f "$OTA_SUMS_FILE" /usr/share/revenant/OTA-SHA256SUMS && chmod 0644 /usr/share/revenant/OTA-SHA256SUMS
@@ -3749,8 +3744,15 @@ sync_bugalugs_asset "packs/checksums.sha256" "/usr/share/revenant/packs/checksum
 for pack_m in ham mechanic electronics sysadmin security field accessibility rescue; do
   sync_bugalugs_asset "packs/manifests/${pack_m}.json" "/usr/share/revenant/packs/manifests/${pack_m}.json" "0644"
 done
-for doc_name in 09-BUGALUGS-ONLINE.md 10-BETA-ROADMAP.md 11-PACKS.md 12-FIRST-RUN.md 13-ELECTRONICS-BENCH.md 14-HEALTH-AND-SECURITY.md 15-FIELD-TOOLS.md 16-ACCESSIBILITY.md 17-BACKUP-AND-RESCUE.md; do
+for doc_name in 09-BUGALUGS-ONLINE.md 10-BETA-ROADMAP.md 11-PACKS.md 12-FIRST-RUN.md 13-ELECTRONICS-BENCH.md 14-HEALTH-AND-SECURITY.md 15-FIELD-TOOLS.md 16-ACCESSIBILITY.md 17-BACKUP-AND-RESCUE.md 18-RELEASE-ENGINEERING.md 19-VM-TEST-CHECKLIST.md 20-RELEASE-PLAN.md; do
   sync_bugalugs_asset "docs/${doc_name}" "/usr/local/share/doc/revenant-os/${doc_name}" "0644"
+done
+# Idempotently normalise permissions on OTA-managed executables & shared files
+for bin_name in revenant-agent revenant-update bugalugs bugalugs-bridge revenant-packs revenant-first-run revenant-bench revenant-health revenant-security revenant-models bugalugs-handoff-init revenant-field revenant-a11y revenant-backup revenant-bugreport revenant-verify revenant-sbom revenant-build-record; do
+  if [ -f "/usr/local/bin/$bin_name" ]; then
+    chmod 0755 "/usr/local/bin/$bin_name" 2>/dev/null || true
+    chown root:root "/usr/local/bin/$bin_name" 2>/dev/null || true
+  fi
 done
 if [ -x /usr/local/bin/bugalugs-handoff-init ]; then
   for hhome in /etc/skel /home/*; do
@@ -3787,9 +3789,7 @@ if [ -d "$SCRIPT_DIR/skills" ]; then
 fi
 for sk in bash-defensive-patterns electronics-repair linux-troubleshooting pentest-commands planning-with-files automotive-obd2 data-recovery-forensics field-networking-rf amateur-radio-ham; do
   mkdir -p "/usr/share/revenant/skills/$sk"
-  if [ ! -f "/usr/share/revenant/skills/$sk/SKILL.md" ] || [ "$FORCE" = true ]; then
-    sync_bugalugs_asset "skills/$sk/SKILL.md" "/usr/share/revenant/skills/$sk/SKILL.md" "0644" || true
-  fi
+  sync_bugalugs_asset "skills/$sk/SKILL.md" "/usr/share/revenant/skills/$sk/SKILL.md" "0644" || true
 done
 
 # TIER 2.9: Offline Automotive DTC Databases & Private Workshop Manuals Directory

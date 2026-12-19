@@ -3161,7 +3161,7 @@ fi
 for p3a_tool in revenant-health revenant-security revenant-models bugalugs-handoff-init revenant-field revenant-a11y revenant-backup revenant-bugreport revenant-verify revenant-sbom revenant-build-record; do
   if [ -f "$SCRIPT_DIR/tools/$p3a_tool" ]; then
     cp -f "$SCRIPT_DIR/tools/$p3a_tool" "$PATCH_ROOT/usr/local/bin/$p3a_tool"
-    chmod +x "$PATCH_ROOT/usr/local/bin/$p3a_tool"
+    chmod 0755 "$PATCH_ROOT/usr/local/bin/$p3a_tool"
   fi
 done
 if [ -f "$SCRIPT_DIR/keys/revenant-release.pub.example" ]; then

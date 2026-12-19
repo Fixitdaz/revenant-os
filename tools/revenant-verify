@@ -174,6 +174,7 @@ def cmd_check(sums_path: Path, root: Path, check_unexpected: bool, pubkey_path: 
     ok_count = 0
     modified: List[str] = []
     missing: List[str] = []
+    unreadable: List[str] = []
     expected_sys_paths: set[str] = set()
 
     for expected_sha, rel_posix in entries:
@@ -182,10 +183,14 @@ def cmd_check(sums_path: Path, root: Path, check_unexpected: bool, pubkey_path: 
             continue
         expected_sys_paths.add(sys_rel)
         target = root / sys_rel
-        if not target.is_file():
-            missing.append(f"/{sys_rel}")
+        try:
+            if not target.is_file():
+                missing.append(f"/{sys_rel}")
+                continue
+            actual_sha = sha256_file(target)
+        except (PermissionError, OSError) as exc:
+            unreadable.append(f"/{sys_rel} ({exc.strerror or exc})")
             continue
-        actual_sha = sha256_file(target)
         if actual_sha != expected_sha:
             modified.append(f"/{sys_rel} (expected {expected_sha[:12]}..., got {actual_sha[:12]}...)")
         else:
@@ -206,24 +211,30 @@ def cmd_check(sums_path: Path, root: Path, check_unexpected: bool, pubkey_path: 
     print(f"  OK:         {ok_count}")
     print(f"  MODIFIED:   {len(modified)}")
     print(f"  MISSING:    {len(missing)}")
+    print(f"  UNREADABLE: {len(unreadable)}")
     if check_unexpected:
         print(f"  UNEXPECTED: {len(unexpected)}")
 
     if modified:
         print("\nModified files:")
         for item in modified:
-            print(f"  [MODIFIED] {item}")
+            print(f"  [MODIFIED]   {item}")
     if missing:
         print("\nMissing files:")
         for item in missing:
-            print(f"  [MISSING]  {item}")
+            print(f"  [MISSING]    {item}")
+    if unreadable:
+        print("\nUnreadable files (permission denied or I/O error):")
+        for item in unreadable:
+            print(f"  [UNREADABLE] {item}")
+        print("\nNote: Run 'sudo revenant-verify check' for a complete root check, or 'sudo revenant-update --beta' to normalise file permissions.")
     if unexpected:
         print("\nUnexpected files in managed directories:")
         for item in unexpected:
             print(f"  [UNEXPECTED] {item}")
 
-    if modified or missing:
-        print("\nVerification FAILED. Run 'sudo revenant-update --force' to restore verified files.")
+    if modified or missing or unreadable:
+        print("\nVerification FAILED. Run 'sudo revenant-update --force' (or 'sudo revenant-update --beta --force' on beta) to restore verified files.")
         return 1
     print("\nAll verified Revenant files match published SHA-256 checksums.")
     return 0
