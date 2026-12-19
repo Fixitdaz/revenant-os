@@ -291,12 +291,16 @@ def run_terminal_wizard(state, start_step=0):
             ask("Press Enter to continue (default: Skip): ", "")
 
         elif step == 6:
-            print("\n[Step 7/9] Privacy in Plain English:")
+            print("\n[Step 7/9] Privacy & SSH Security:")
             print("  - Stays on Toughbook: local Qwen prompts, OpenViking memory, Whisper/Piper voice,")
             print("    and any PDF manuals or datasheets you import.")
             print("  - Leaves when online: only checks/traffic you trigger (OTA updates, Bugalugs at muse.ai,")
             print("    or OmniRoute /cloud if you switch engines).")
-            ask("Press Enter to continue: ", "")
+            print("  - SSH: installed but disabled by default on new installs.")
+            enable_ssh = ask("Enable key-only SSH + UFW rate limit now? [y/N]: ", "n").lower() in ("y", "yes")
+            state["enable_ssh"] = enable_ssh
+            if enable_ssh and shutil.which("revenant-security"):
+                subprocess.run(["revenant-security", "ssh", "enable", "--yes"], check=False)
 
         elif step == 7:
             print("\n[Step 8/9] Accessibility Options:")
@@ -474,6 +478,9 @@ def run_gtk_wizard(state, start_step=0):
     )
     l6.set_line_wrap(True)
     p6.pack_start(l6, False, False, 0)
+    cb_ssh = Gtk.CheckButton.new_with_label("Enable SSH with key-only login and UFW rate limit (disabled by default)")
+    cb_ssh.set_active(bool(state.get("enable_ssh", False)))
+    p6.pack_start(cb_ssh, False, False, 0)
     stack.add_named(p6, "step6")
 
     # Step 7: Accessibility

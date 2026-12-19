@@ -13,12 +13,15 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 
 DEFAULT_SUMS_SYSTEM = Path("/usr/share/revenant/OTA-SHA256SUMS")
+DEFAULT_PUBKEY_SYSTEM = Path("/etc/revenant/minisign.pub")
 
 # Exact repo-relative -> system-relative path overrides
 SPECIAL_PATH_MAP: Dict[str, str] = {
@@ -126,11 +129,46 @@ def cmd_generate(repo: Path, out_path: Path) -> int:
     return 0
 
 
-def cmd_check(sums_path: Path, root: Path, check_unexpected: bool) -> int:
+def verify_minisign_signature(sums_path: Path, pubkey_path: Path) -> Tuple[bool, str]:
+    """Verify detached <sums_path>.minisig if present.
+
+    Returns (ok, status_message). Missing signature is reported honestly as UNSIGNED
+    (returns ok=True so SHA-256 verification can still run); invalid signature returns ok=False.
+    """
+    sig_path = Path(f"{sums_path}.minisig")
+    if not sig_path.is_file():
+        return True, f"Signature status: UNSIGNED (missing {sig_path.name}; SHA-256 only)"
+    if not pubkey_path.is_file():
+        return False, f"Signature status: REFUSED ({sig_path.name} exists, but public key {pubkey_path} is missing)"
+    pub_txt = pubkey_path.read_text(encoding="utf-8", errors="ignore")
+    if "PLACEHOLDER" in pub_txt or "RWQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==" in pub_txt:
+        return False, f"Signature status: REFUSED ({sig_path.name} exists, but {pubkey_path} is still a placeholder key)"
+    if not shutil.which("minisign"):
+        return False, f"Signature status: REFUSED ({sig_path.name} exists, but 'minisign' binary is not installed)"
+    res = subprocess.run(
+        ["minisign", "-Vm", str(sums_path), "-p", str(pubkey_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        detail = (res.stderr or res.stdout).strip()
+        return False, f"Signature status: FAILED ({sig_path.name} invalid: {detail})"
+    return True, f"Signature status: VERIFIED ({sig_path.name} via {pubkey_path})"
+
+
+def cmd_check(sums_path: Path, root: Path, check_unexpected: bool, pubkey_path: Optional[Path] = None) -> int:
     if not sums_path.is_file():
         print(f"Checksum manifest not found: {sums_path}", file=sys.stderr)
         print("Run 'sudo revenant-update' or pass --sums /path/to/OTA-SHA256SUMS.", file=sys.stderr)
         return 1
+
+    eff_pubkey = pubkey_path or Path(os.environ.get("REVENANT_MINISIGN_PUBKEY") or str(DEFAULT_PUBKEY_SYSTEM))
+    sig_ok, sig_msg = verify_minisign_signature(sums_path, eff_pubkey)
+    print(sig_msg)
+    if not sig_ok:
+        print("Refusing manifest due to signature verification failure.", file=sys.stderr)
+        return 2
 
     entries = parse_sums_file(sums_path)
     ok_count = 0
@@ -202,6 +240,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     pc = sub.add_parser("check", help="Verify installed Revenant files against OTA-SHA256SUMS")
     pc.add_argument("--sums", default=str(DEFAULT_SUMS_SYSTEM), help="Path to OTA-SHA256SUMS")
     pc.add_argument("--root", default="/", help="Root directory to inspect (default: /)")
+    pc.add_argument("--pubkey", help="Path to minisign public key (default: /etc/revenant/minisign.pub)")
     pc.add_argument("--check-unexpected", action="store_true", help="Also report unexpected files in managed doc/pack dirs")
 
     args = p.parse_args(argv)
@@ -212,7 +251,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         sums = Path("OTA-SHA256SUMS")
     root = Path(getattr(args, "root", "/"))
     chk_unexp = bool(getattr(args, "check_unexpected", False))
-    return cmd_check(sums, root, chk_unexp)
+    pubkey_arg = getattr(args, "pubkey", None)
+    pubkey = Path(pubkey_arg) if pubkey_arg else None
+    return cmd_check(sums, root, chk_unexp, pubkey)
 
 
 if __name__ == "__main__":

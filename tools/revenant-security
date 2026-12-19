@@ -40,25 +40,101 @@ def _run(cmd, timeout=5):
         return 1, str(e)
 
 
-def check_ssh_config():
+def check_ssh_config(sshd_dir=None, service_override=None):
+    base_dir = sshd_dir or "/etc/ssh"
     cfg_texts = []
-    for p in ["/etc/ssh/sshd_config"] + sorted(glob.glob("/etc/ssh/sshd_config.d/*.conf")):
+    main_cfg = os.path.join(base_dir, "sshd_config")
+    d_glob = os.path.join(base_dir, "sshd_config.d", "*.conf")
+    for p in [main_cfg] + sorted(glob.glob(d_glob)):
         if os.path.isfile(p):
             try:
                 cfg_texts.append(open(p, "r", encoding="utf-8", errors="ignore").read())
             except Exception:
                 pass
     if not cfg_texts:
-        return "SSH config not readable or openssh-server not configured"
+        return "DISABLED / NOT CONFIGURED (openssh-server config not found)"
     joined = "\n".join(cfg_texts)
     pw_disabled = bool(re.search(r"^\s*PasswordAuthentication\s+no\b", joined, re.IGNORECASE | re.MULTILINE))
     root_disabled = bool(re.search(r"^\s*PermitRootLogin\s+no\b", joined, re.IGNORECASE | re.MULTILINE))
-    _, svc = _run(["systemctl", "is-active", "ssh"])
+    if service_override is not None:
+        svc = service_override
+    else:
+        _, svc = _run(["systemctl", "is-active", "ssh"])
+        if svc not in ("active", "inactive", "failed"):
+            _, svc_en = _run(["systemctl", "is-enabled", "ssh"])
+            svc = svc_en or "unknown"
+    if svc in ("inactive", "disabled", "dead"):
+        return f"DISABLED (service={svc}; enable key-only SSH via: sudo revenant-security ssh enable)"
+    if pw_disabled:
+        return f"ENABLED (key-only; service={svc}, root_login={'disabled' if root_disabled else 'check PermitRootLogin'})"
     return (
-        f"service={svc or 'unknown'}, "
-        f"password_login={'DISABLED (key-only)' if pw_disabled else 'ENABLED (default; harden if exposing via Tailscale)'}, "
-        f"root_login={'disabled' if root_disabled else 'not explicitly disabled'}"
+        f"ENABLED WITH PASSWORD LOGIN (service={svc}) -> "
+        f"Fix with one command: sudo revenant-security ssh harden"
     )
+
+
+def manage_ssh(action, yes=False, sshd_dir=None, dry_run=False):
+    """Manage Revenant SSH hardening and service state."""
+    base_dir = sshd_dir or "/etc/ssh"
+    dropin_dir = os.path.join(base_dir, "sshd_config.d")
+    dropin_file = os.path.join(dropin_dir, "99-revenant-hardening.conf")
+
+    if action == "status":
+        print("SSH Security Status:")
+        print("  State   :", check_ssh_config(sshd_dir=base_dir))
+        auth_keys = os.path.expanduser("~/.ssh/authorized_keys")
+        has_keys = os.path.isfile(auth_keys) and os.path.getsize(auth_keys) > 0
+        print("  Keys    :", f"{auth_keys} present" if has_keys else f"no keys found in {auth_keys}")
+        return 0
+
+    if action in ("enable", "harden"):
+        auth_keys = os.path.expanduser("~/.ssh/authorized_keys")
+        if not (os.path.isfile(auth_keys) and os.path.getsize(auth_keys) > 0):
+            print(f"WARNING: No public keys found in {auth_keys}.")
+            print("Add your SSH public key before closing your local session, or you will not be able to log in remotely.")
+        if not yes:
+            ans = input(f"Write key-only SSH hardening to {dropin_file} and apply UFW limit 22/tcp? [y/N]: ").strip().lower()
+            if ans not in ("y", "yes"):
+                print("Cancelled.")
+                return 0
+        os.makedirs(dropin_dir, exist_ok=True)
+        with open(dropin_file, "w", encoding="utf-8") as f:
+            f.write(
+                "# Revenant OS Key-Only SSH Hardening\n"
+                "PasswordAuthentication no\n"
+                "KbdInteractiveAuthentication no\n"
+                "ChallengeResponseAuthentication no\n"
+                "PermitRootLogin no\n"
+                "PubkeyAuthentication yes\n"
+            )
+        print(f"Wrote key-only hardening config: {dropin_file}")
+        if not dry_run and sshd_dir is None:
+            if action == "enable":
+                _run(["systemctl", "enable", "--now", "ssh"])
+            else:
+                _run(["systemctl", "reload", "ssh"])
+            if shutil.which("ufw"):
+                _run(["ufw", "delete", "allow", "22/tcp"])
+                _run(["ufw", "limit", "22/tcp"])
+        print(f"SSH {action} complete (key-only login, root login off, UFW limit 22/tcp).")
+        return 0
+
+    if action == "disable":
+        if not yes:
+            ans = input("Disable SSH service and remove port 22/tcp UFW rule? [y/N]: ").strip().lower()
+            if ans not in ("y", "yes"):
+                print("Cancelled.")
+                return 0
+        if not dry_run and sshd_dir is None:
+            _run(["systemctl", "disable", "--now", "ssh"])
+            _run(["systemctl", "disable", "--now", "ssh.socket"])
+            if shutil.which("ufw"):
+                _run(["ufw", "delete", "allow", "22/tcp"])
+                _run(["ufw", "delete", "limit", "22/tcp"])
+        print("SSH disabled and port 22 UFW rule removed.")
+        return 0
+
+    return 1
 
 
 def check_disk_encryption():
@@ -214,6 +290,11 @@ def main():
     sub.add_parser("leaves", aliases=["what-leaves"], help="Show what leaves this machine")
     pw = sub.add_parser("wipe", help="Securely wipe a file after explicit filename confirmation")
     pw.add_argument("path", help="File path to wipe")
+    pssh = sub.add_parser("ssh", help="Inspect, enable (key-only), harden, or disable SSH")
+    pssh.add_argument("ssh_action", choices=["status", "enable", "harden", "disable"])
+    pssh.add_argument("--yes", action="store_true")
+    pssh.add_argument("--sshd-dir", help="Override /etc/ssh directory (for testing)")
+    pssh.add_argument("--dry-run", action="store_true")
     args = p.parse_args()
 
     if args.cmd in ("leaves", "what-leaves"):
@@ -221,6 +302,8 @@ def main():
         return 0
     if args.cmd == "wipe":
         return wipe_file(args.path)
+    if args.cmd == "ssh":
+        return manage_ssh(args.ssh_action, yes=args.yes, sshd_dir=args.sshd_dir, dry_run=args.dry_run)
     if not args.cli and not args.cmd and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
         try:
             launch_gtk_ui()

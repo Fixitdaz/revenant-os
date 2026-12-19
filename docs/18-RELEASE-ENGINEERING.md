@@ -56,6 +56,22 @@ No signing keys have been generated, and no private keys exist in the repository
 
 Recommendation: **Option A (`minisign`)** for OTA manifests and ISO `SHA256SUMS.txt` because it has minimal dependencies, one-line public keys, and zero keyring state corruption risk on field Toughbooks.
 
+### Minisign Key Generation, Storage, Rotation & Recovery
+
+1. **Generate the release keypair offline** (only when you are ready to cut a signed release; never commit `minisign.key` to git, ISO, or CI):
+   ```bash
+   minisign -G -p keys/revenant-release.pub -s /media/usb-vault/revenant-release.key
+   ```
+2. **Sign checksum manifests offline**:
+   ```bash
+   minisign -Sm OTA-SHA256SUMS -s /media/usb-vault/revenant-release.key
+   minisign -Sm SHA256SUMS.txt -s /media/usb-vault/revenant-release.key
+   minisign -Sm packs/checksums.sha256 -s /media/usb-vault/revenant-release.key
+   ```
+3. **Backup & Offline Storage**: Keep encrypted copies of `revenant-release.key` on two separate offline USB drives stored in different physical locations, and record the passphrase securely offline.
+4. **Key Rotation**: Before retiring an old key, publish the new `/etc/revenant/minisign.pub` in an OTA update signed by the **old** key, wait one release cycle, then switch new signatures to the new key.
+5. **Loss or Compromise**: If the private key is lost or suspected compromised, immediately publish a security notice on GitHub and SourceForge, stop signing with the compromised key, generate a new keypair offline, ship the updated public key in a new ISO, and direct users to verify the new key fingerprint out-of-band.
+
 ---
 
 ## 3. SBOM and MIT Licence Correction
@@ -93,3 +109,31 @@ Phase 3A observed `openssh-server` enabled with password authentication allowed 
 | **A: Installed, disabled by default** | Safest out of the box; zero listening SSH port until you turn it on. Risk: headless field users must enable SSH locally first. | *"SSH server is installed but turned off. Enable it only when you need remote access."* |
 | **B: Enabled, key-only login** | Blocks password brute-forcing while keeping SSH ready. Risk: can lock out a field user who did not stage an SSH key before travelling. | *"SSH is active with SSH keys only (password login disabled)."* |
 | **C: Leave as-is (enabled + password + UFW)** | Never locks out a field user with a fresh install and no key. Risk: relies on a strong user password on shared networks. | *"SSH is active with password login allowed behind UFW. Switch to key-only login before using untrusted Wi-Fi."* |
+
+**Confirmed Phase 4B Policy:** New ISO installs keep `openssh-server` installed but **disabled by default**. Enabling SSH via `revenant-first-run` or `sudo revenant-security ssh enable` configures key-only login (`PasswordAuthentication no`, `PermitRootLogin no`) and `ufw limit 22/tcp`. Existing machines upgrading via `sudo revenant-update` keep their current SSH configuration untouched.
+
+### Adding an SSH Key, Testing Before Closing, & Local Recovery
+
+1. **Add your public key** on the Toughbook:
+   ```bash
+   mkdir -p ~/.ssh && chmod 700 ~/.ssh
+   cat your_key.pub >> ~/.ssh/authorized_keys
+   chmod 600 ~/.ssh/authorized_keys
+   ```
+2. **Enable key-only SSH**:
+   ```bash
+   sudo revenant-security ssh enable
+   ```
+3. **Test login in a second terminal before closing your local session**:
+   ```bash
+   ssh <user>@<toughbook-ip>
+   ```
+4. **If you lose your SSH key**: Log in directly at the Toughbook keyboard/screen (local console login is unaffected), add your new public key to `~/.ssh/authorized_keys`, or disable SSH with `sudo revenant-security ssh disable`.
+
+---
+
+## 6. Build Records & Reproducibility Status
+
+`revenant-build-record` records the git commit, branch, UTC date, `version.json`, builder environment, `dpkg` manifest SHA-256, local GGUF model SHA-256 checksums, and SquashFS byte count into `build-record.json` and `BUILD-RECORD.md`.
+
+Current builds are **traceable**, not yet **bit-for-bit reproducible** because live Debian APT repositories, filesystem timestamps, and upstream binary downloads (`llama-server`, Whisper, Piper, Qwen GGUFs) vary between build dates. Achieving bit-for-bit reproducibility requires pinning `snapshot.debian.org`, clamping `SOURCE_DATE_EPOCH`, and pinning SHA-256 checksums for all upstream downloads.

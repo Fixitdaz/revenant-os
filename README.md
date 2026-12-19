@@ -167,7 +167,10 @@ Explore our dedicated documentation in the [`docs/`](./docs) directory:
 - [**15: Field & Navigation Tools**](./docs/15-FIELD-TOOLS.md) - Offline OpenStreetMap extracts (`viking`), live GPS (`gpsd`), Maidenhead grid/bearing, torch/SOS, first-aid reference, solar estimator, and field power mode (`/field`).
 - [**16: Accessibility & Assistive Suite**](./docs/16-ACCESSIBILITY.md) - Large text, high contrast, Orca screen reader, OpenDyslexic font, sticky/slow keys, and reversible toggles (`/a11y`).
 - [**17: Backup, Rescue & Sanitised Bug Reports**](./docs/17-BACKUP-AND-RESCUE.md) - Verified USB backup with restore instructions, read-only rescue inventory, and sanitised bug-report previews (`/backup`, `/bugreport`).
-- [**18: Release Engineering, Verification & SBOM**](./docs/18-RELEASE-ENGINEERING.md) - Checksum-verified OTA updates, `sha256sum -c` ISO/pack verification, `/verify`, SBOM, ISO size budget, and signing/SSH design reviews.
+- [**18: Release Engineering, Verification & SBOM**](./docs/18-RELEASE-ENGINEERING.md) - Checksum-verified OTA updates, `sha256sum -c` ISO/pack verification, `/verify`, SBOM, ISO size budget, minisign signing, and SSH defaults.
+- [**19: Repeatable VM & Hardware Checklist**](./docs/19-VM-TEST-CHECKLIST.md) - Pre-release verification checklist, automated test runner, and wiki/docs sync check.
+- [**20: Release & Upload Plan (Draft)**](./docs/20-RELEASE-PLAN.md) - SourceForge FRS `rsync` upload plan, mirror verification, and project page text draft.
+- [**Changelog (Draft)**](./CHANGELOG.md) and [**Local Wiki Drafts**](./wiki/Home.md) - Beta release notes and 13 synced wiki pages awaiting publication approval.
 
 > **Verify Downloads:** Verify downloaded ISOs with `sha256sum -c SHA256SUMS.txt` and installed Revenant files with `revenant-verify` (`/verify`).
 

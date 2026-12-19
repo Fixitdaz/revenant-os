@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Revenant OS Build Record & Reproducibility Report Generator.
+
+Author: fixitdaztv
+Date: 2026-12-19
+
+Records git commit, branch, build date, version.json, builder environment,
+package manifest hash, local model checksums, and SquashFS budget metrics
+into build-record.json and BUILD-RECORD.md.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import platform
+import shutil
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+
+def _cmd_out(cmd: List[str], cwd: Optional[Path] = None) -> str:
+    if not shutil.which(cmd[0]):
+        return "unavailable"
+    res = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
+    return res.stdout.strip() if res.returncode == 0 and res.stdout.strip() else "unavailable"
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest().lower()
+
+
+def generate_build_record(
+    repo: Path,
+    out_dir: Path,
+    models_dir: Optional[Path] = None,
+    dpkg_status: Optional[Path] = None,
+    squashfs_bytes: Optional[int] = None,
+) -> int:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    ver_data: Dict[str, Any] = {}
+    ver_file = repo / "version.json"
+    if ver_file.is_file():
+        ver_data = json.loads(ver_file.read_text(encoding="utf-8"))
+
+    git_commit = _cmd_out(["git", "rev-parse", "HEAD"], cwd=repo)
+    git_branch = _cmd_out(["git", "branch", "--show-current"], cwd=repo)
+    git_dirty = bool(_cmd_out(["git", "status", "--short"], cwd=repo) not in ("", "unavailable"))
+
+    models: List[Dict[str, Any]] = []
+    mdir = models_dir or Path("/opt/models")
+    if mdir.is_dir():
+        for mf in sorted(mdir.glob("*.gguf")):
+            models.append(
+                {
+                    "file": mf.name,
+                    "size_bytes": mf.stat().st_size,
+                    "sha256": sha256_file(mf),
+                }
+            )
+
+    dpkg_count: Optional[int] = None
+    dpkg_sha: Optional[str] = None
+    if dpkg_status and dpkg_status.is_file():
+        dpkg_sha = sha256_file(dpkg_status)
+        dpkg_count = sum(1 for ln in dpkg_status.read_text(encoding="utf-8", errors="ignore").splitlines() if ln.startswith("Package: "))
+    elif shutil.which("dpkg-query"):
+        res = subprocess.run(["dpkg-query", "-W", "-f=${Package}=${Version}\n"], capture_output=True, text=True, check=False)
+        if res.returncode == 0 and res.stdout.strip():
+            lines = res.stdout.strip().splitlines()
+            dpkg_count = len(lines)
+            dpkg_sha = hashlib.sha256("\n".join(sorted(lines)).encode("utf-8")).hexdigest()
+
+    record: Dict[str, Any] = {
+        "generated_utc": now_iso,
+        "git_commit": git_commit,
+        "git_branch": git_branch,
+        "git_dirty": git_dirty,
+        "version": ver_data,
+        "builder": {
+            "system": platform.system(),
+            "release": platform.release(),
+            "machine": platform.machine(),
+            "python": platform.python_version(),
+        },
+        "dpkg_package_count": dpkg_count,
+        "dpkg_manifest_sha256": dpkg_sha,
+        "models": models,
+        "squashfs_bytes": squashfs_bytes,
+        "reproducibility": {
+            "is_bit_for_bit_reproducible": False,
+            "pinned": [
+                "Git commit and branch",
+                "OTA-SHA256SUMS and packs/checksums.sha256",
+                "Embedded revenant-agent SHA-256 parity",
+            ],
+            "unpinned_variance_sources": [
+                "Live Debian Bookworm APT repository versions at build time",
+                "SquashFS and ISO-9660 filesystem timestamps (no SOURCE_DATE_EPOCH clamping in live patch)",
+                "Unpinned upstream tarball/model URLs (llama.cpp, Piper, Whisper, Qwen GGUFs)",
+            ],
+        },
+    }
+
+    (out_dir / "build-record.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+
+    md: List[str] = [
+        f"# Revenant OS Build Record ({ver_data.get('version', '1.1.0')} Build {ver_data.get('build', '21.2')})",
+        "",
+        f"- **Generated (UTC)**: `{now_iso}`",
+        f"- **Git Commit**: `{git_commit}` (`branch: {git_branch}`, `dirty: {git_dirty}`)",
+        f"- **Builder Environment**: `{platform.system()} {platform.release()} ({platform.machine()})`, Python `{platform.python_version()}`",
+        f"- **Debian Packages**: `{dpkg_count if dpkg_count is not None else 'unavailable (non-Debian host)'}` (manifest SHA-256: `{dpkg_sha or 'n/a'}`)",
+        f"- **SquashFS Bytes**: `{squashfs_bytes if squashfs_bytes is not None else 'not measured in this run'}`",
+        "",
+        "## Local Models",
+        "",
+    ]
+    if models:
+        for m in models:
+            md.append(f"- `{m['file']}`: `{m['size_bytes']}` bytes | SHA-256 `{m['sha256']}`")
+    else:
+        md.append("- No `.gguf` models found in target models directory.")
+
+    md.extend(
+        [
+            "",
+            "## Reproducibility Assessment (Honest Status)",
+            "",
+            "Current builds are **traceable** (exact git commit, package list hash, and SHA-256 manifests recorded), **not yet bit-for-bit reproducible**.",
+            "",
+            "To reach full bit-for-bit reproducibility in future releases:",
+            "- Pin a Debian snapshot (`snapshot.debian.org`) or local `apt-mirror`",
+            "- Clamp filesystem mtimes with `SOURCE_DATE_EPOCH` passed to `mksquashfs -all-time` and `xorriso`",
+            "- Pin SHA-256 digests for all external upstream downloads (`llama-server`, Whisper, Piper, Qwen GGUF)",
+        ]
+    )
+    (out_dir / "BUILD-RECORD.md").write_text("\n".join(md) + "\n", encoding="utf-8")
+    print(f"Build record written to {out_dir}/build-record.json and BUILD-RECORD.md")
+    return 0
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    p = argparse.ArgumentParser(prog="revenant-build-record", description="Generate Revenant OS ISO Build Record")
+    p.add_argument("--repo", default=".", help="Path to repository root")
+    p.add_argument("--out-dir", default="/usr/local/share/doc/revenant-os", help="Output directory")
+    p.add_argument("--models-dir", help="Optional models directory (default: /opt/models)")
+    p.add_argument("--dpkg-status", help="Optional dpkg status file")
+    p.add_argument("--squashfs-bytes", type=int, help="Optional SquashFS byte count")
+    args = p.parse_args(argv)
+    return generate_build_record(
+        Path(args.repo).resolve(),
+        Path(args.out_dir),
+        Path(args.models_dir) if args.models_dir else None,
+        Path(args.dpkg_status) if args.dpkg_status else None,
+        args.squashfs_bytes,
+    )
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

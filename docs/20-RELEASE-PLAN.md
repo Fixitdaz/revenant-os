@@ -1,0 +1,50 @@
+# Revenant OS Release & Upload Plan (Draft)
+
+This document defines the upload plan once SourceForge File Release System (FRS) SFTP service (`frs.sourceforge.net`) is restored, plus the project page text draft for your approval. **Do not upload any file until you approve.**
+
+---
+
+## 1. Release Order & File List
+
+When SourceForge FRS returns, **the finished Build `21.2` release uploads first** before any `1.2.0` (Build `22.0`) new-year release:
+
+| Priority | File | Size | SHA-256 | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| 1 | `revenant_os_1.1_build21.2.iso` | `3,713,144,832` bytes (~3.46 GiB) | `26054a5d371ee204419516e2eb2afb0826778c48829160567c67809464875b9a` | Upload to SourceForge `v1.1-build21.2/` and set as default download; remove `build18.3` |
+| 2 | `SHA256SUMS.txt` | 299 bytes | Generated in repo root | Upload alongside ISO (plus `SHA256SUMS.txt.minisig` once offline key is created) |
+| 3 | `revenant_os_1.1_build21.2.iso.001` / `.002` | Split volumes (<2 GiB each) | `ae96c09d...` / `ad9cd703...` | Already published on GitHub Releases `v1.1-build21.2` as fallback |
+
+---
+
+## 2. Resumable Upload & Mirror Verification Commands
+
+Upload to SourceForge FRS with `rsync` resume support:
+
+```bash
+rsync -avP --partial --progress -e "ssh" \
+  revenant_os_1.1_build21.2.iso SHA256SUMS.txt \
+  fixitdaz@frs.sourceforge.net:/home/frs/project/revenant-os/v1.1-build21.2/
+```
+
+Verify the uploaded mirror after SourceForge finishes syncing:
+
+```bash
+curl -fsSL -L "https://sourceforge.net/projects/revenant-os/files/v1.1-build21.2/SHA256SUMS.txt/download" -o /tmp/sf_sums.txt
+curl -fsSL -L "https://sourceforge.net/projects/revenant-os/files/v1.1-build21.2/revenant_os_1.1_build21.2.iso/download" | sha256sum
+grep "$(sha256sum /tmp/sf_sums.txt >/dev/null && awk '{print $1}' /tmp/sf_sums.txt | head -n1)" /tmp/sf_sums.txt
+```
+
+If SourceForge FRS fails again, use GitHub Releases split volumes (`split -b 1900M -d -a 3 <iso> <iso>.`) with `SHA256SUMS.txt` so users can reassemble with `cat *.iso.* > revenant_os.iso && sha256sum -c SHA256SUMS.txt`.
+
+---
+
+## 3. Project Page Text Draft (For Approval Before Posting)
+
+> **Revenant OS: Sovereign, Local-First Agentic Linux for Toughbooks & Field Hardware**
+>
+> Revenant OS is a rugged Debian-based Linux distribution built for the Panasonic Toughbook CF-52 and compatible x86_64 field laptops. It runs local AI (`llama-server` with Qwen2.5-Coder), offline Whisper speech-to-text, Piper neural voice, and OpenViking local memory with zero cloud dependency.
+>
+> - **Bugalugs Online (Optional, `Super+B`)**: Connect to your own Meta Muse account at `https://muse.ai` in an isolated Vivaldi profile, or fall back honestly to the local offline Qwen agent when off-grid.
+> - **Optional Role Packs (`revenant-packs`)**: Keep the base system lean and add only what your job needs (`ham`, `mechanic`, `electronics`, `sysadmin`, `security`, `field`, `accessibility`, `rescue`) with download sizes shown before you confirm.
+> - **Electronics Bench Suite (`/bench`)**: Deterministic resistor, SMD/EIA-96, capacitor, Ohm's law, divider, LED, PCB trace, and RF calculators, curated component and ambiguous SMD marking lookup, offline PDF datasheet indexer, USB serial ID, and bench notes.
+> - **Privacy Stance**: Offline local mode sends nothing over the network. Online features (Bugalugs Online, OmniRoute `/cloud`, OTA updates, pack downloads, MOT/VIN lookups, ham callsign lookups, and map downloads) only transmit data when you explicitly use them. Revenant OS original tools, scripts, and docs are MIT licensed; upstream OS packages retain their respective licences.

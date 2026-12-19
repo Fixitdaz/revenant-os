@@ -74,7 +74,7 @@ for arg in "$@"; do
         exit 1
       fi
       echo -e "${YELLOW}[*] Rolling back Revenant OS to previous OTA snapshot...${RESET}"
-      for bin_name in revenant-agent ai revenant-update bugalugs bugalugs-bridge revenant-packs revenant-first-run revenant-bench revenant-health revenant-security revenant-models bugalugs-handoff-init revenant-field revenant-a11y revenant-backup revenant-bugreport revenant-verify revenant-sbom; do
+      for bin_name in revenant-agent ai revenant-update bugalugs bugalugs-bridge revenant-packs revenant-first-run revenant-bench revenant-health revenant-security revenant-models bugalugs-handoff-init revenant-field revenant-a11y revenant-backup revenant-bugreport revenant-verify revenant-sbom revenant-build-record; do
         if [ -f "$BACKUP_DIR/$bin_name" ]; then
           cp -f "$BACKUP_DIR/$bin_name" "/usr/local/bin/$bin_name"
           chmod +x "/usr/local/bin/$bin_name"
@@ -145,7 +145,7 @@ for arg in "$@"; do
       elif [ -f "$BACKUP_DIR/absent_security_desktop" ]; then
         rm -f /usr/share/applications/revenant-security.desktop
       fi
-      for doc_name in 09-BUGALUGS-ONLINE.md 10-BETA-ROADMAP.md 11-PACKS.md 12-FIRST-RUN.md 13-ELECTRONICS-BENCH.md 14-HEALTH-AND-SECURITY.md 15-FIELD-TOOLS.md 16-ACCESSIBILITY.md 17-BACKUP-AND-RESCUE.md 18-RELEASE-ENGINEERING.md; do
+      for doc_name in 09-BUGALUGS-ONLINE.md 10-BETA-ROADMAP.md 11-PACKS.md 12-FIRST-RUN.md 13-ELECTRONICS-BENCH.md 14-HEALTH-AND-SECURITY.md 15-FIELD-TOOLS.md 16-ACCESSIBILITY.md 17-BACKUP-AND-RESCUE.md 18-RELEASE-ENGINEERING.md 19-VM-TEST-CHECKLIST.md 20-RELEASE-PLAN.md; do
         if [ -f "$BACKUP_DIR/$doc_name" ]; then
           mkdir -p /usr/local/share/doc/revenant-os
           cp -f "$BACKUP_DIR/$doc_name" "/usr/local/share/doc/revenant-os/$doc_name"
@@ -220,19 +220,38 @@ atomic_curl_download() {
 }
 
 fetch_ota_sums() {
+  local sig_tmp="${OTA_SUMS_FILE}.minisig"
+  local pubkey="${REVENANT_MINISIGN_PUBKEY:-/etc/revenant/minisign.pub}"
+  rm -f "$sig_tmp"
   if [ -n "${REVENANT_OTA_SUMS_OVERRIDE:-}" ] && [ -f "${REVENANT_OTA_SUMS_OVERRIDE}" ]; then
     cp -f "$REVENANT_OTA_SUMS_OVERRIDE" "$OTA_SUMS_FILE"
-    return 0
-  fi
-  if [ -n "$REPO_ROOT_LOCAL" ] && [ -f "$REPO_ROOT_LOCAL/OTA-SHA256SUMS" ] && [ -z "${REVENANT_RAW_BASE_OVERRIDE:-}" ]; then
+    [ -f "${REVENANT_OTA_SUMS_OVERRIDE}.minisig" ] && cp -f "${REVENANT_OTA_SUMS_OVERRIDE}.minisig" "$sig_tmp"
+  elif [ -n "$REPO_ROOT_LOCAL" ] && [ -f "$REPO_ROOT_LOCAL/OTA-SHA256SUMS" ] && [ -z "${REVENANT_RAW_BASE_OVERRIDE:-}" ]; then
     cp -f "$REPO_ROOT_LOCAL/OTA-SHA256SUMS" "$OTA_SUMS_FILE"
-    return 0
+    [ -f "$REPO_ROOT_LOCAL/OTA-SHA256SUMS.minisig" ] && cp -f "$REPO_ROOT_LOCAL/OTA-SHA256SUMS.minisig" "$sig_tmp"
+  elif curl -fsSL -H "Cache-Control: no-cache" --connect-timeout 8 "$RAW_BASE/OTA-SHA256SUMS" -o "$OTA_SUMS_FILE" 2>/dev/null || \
+       curl -fsSL -L -H "Cache-Control: no-cache" --connect-timeout 8 "$RAW_FALLBACK/OTA-SHA256SUMS" -o "$OTA_SUMS_FILE" 2>/dev/null; then
+    curl -fsSL -H "Cache-Control: no-cache" --connect-timeout 5 "$RAW_BASE/OTA-SHA256SUMS.minisig" -o "$sig_tmp" 2>/dev/null || rm -f "$sig_tmp"
+  else
+    return 1
   fi
-  if curl -fsSL -H "Cache-Control: no-cache" --connect-timeout 8 "$RAW_BASE/OTA-SHA256SUMS" -o "$OTA_SUMS_FILE" 2>/dev/null || \
-     curl -fsSL -L -H "Cache-Control: no-cache" --connect-timeout 8 "$RAW_FALLBACK/OTA-SHA256SUMS" -o "$OTA_SUMS_FILE" 2>/dev/null; then
-    [ -s "$OTA_SUMS_FILE" ] && return 0
+  [ -s "$OTA_SUMS_FILE" ] || return 1
+  if [ -s "$sig_tmp" ]; then
+    if [ ! -f "$pubkey" ] || grep -q "PLACEHOLDER" "$pubkey" 2>/dev/null || ! command -v minisign >/dev/null 2>&1; then
+      echo -e "${RED}[!] OTA-SHA256SUMS.minisig is present but cannot be verified (missing minisign or release public key). Refusing update.${RESET}" >&2
+      rm -f "$OTA_SUMS_FILE" "$sig_tmp"
+      return 1
+    fi
+    if ! minisign -Vm "$OTA_SUMS_FILE" -p "$pubkey" >/dev/null 2>&1; then
+      echo -e "${RED}[!] Detached minisign signature FAILED for OTA-SHA256SUMS! Refusing update.${RESET}" >&2
+      rm -f "$OTA_SUMS_FILE" "$sig_tmp"
+      return 1
+    fi
+    echo -e "${GREEN}[✓] Signature status: VERIFIED (OTA-SHA256SUMS.minisig).${RESET}"
+  else
+    echo -e "${YELLOW}[!] Signature status: UNSIGNED (no OTA-SHA256SUMS.minisig published yet; SHA-256 manifest only).${RESET}"
   fi
-  return 1
+  return 0
 }
 
 verify_sha256_from_manifest() {
@@ -3714,6 +3733,9 @@ sync_bugalugs_asset "tools/revenant-backup" "/usr/local/bin/revenant-backup" "07
 sync_bugalugs_asset "tools/revenant-bugreport" "/usr/local/bin/revenant-bugreport" "0755"
 sync_bugalugs_asset "tools/revenant-verify" "/usr/local/bin/revenant-verify" "0755"
 sync_bugalugs_asset "tools/revenant-sbom" "/usr/local/bin/revenant-sbom" "0755"
+sync_bugalugs_asset "tools/revenant-build-record" "/usr/local/bin/revenant-build-record" "0755"
+mkdir -p /etc/revenant
+sync_bugalugs_asset "keys/revenant-release.pub.example" "/etc/revenant/minisign.pub.example" "0644"
 [ -s "$OTA_SUMS_FILE" ] && cp -f "$OTA_SUMS_FILE" /usr/share/revenant/OTA-SHA256SUMS && chmod 0644 /usr/share/revenant/OTA-SHA256SUMS
 sync_bugalugs_asset "packs/electronics/parts_db.json" "/usr/share/revenant/electronics/parts_db.json" "0644"
 sync_bugalugs_asset "packs/electronics/parts_db.json" "/usr/share/revenant/packs/electronics/parts_db.json" "0644"

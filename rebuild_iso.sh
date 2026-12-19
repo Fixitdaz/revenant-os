@@ -75,6 +75,7 @@ chroot "$PATCH_ROOT" apt-get install -y --no-install-recommends \
   dmenu \
   feh \
   ufw \
+  minisign \
   python3-prompt-toolkit \
   poppler-utils
 
@@ -3157,12 +3158,16 @@ if [ -f "$SCRIPT_DIR/tools/revenant-bench" ]; then
   cp -f "$SCRIPT_DIR/tools/revenant-bench" "$PATCH_ROOT/usr/local/bin/revenant-bench"
   chmod +x "$PATCH_ROOT/usr/local/bin/revenant-bench"
 fi
-for p3a_tool in revenant-health revenant-security revenant-models bugalugs-handoff-init revenant-field revenant-a11y revenant-backup revenant-bugreport revenant-verify revenant-sbom; do
+for p3a_tool in revenant-health revenant-security revenant-models bugalugs-handoff-init revenant-field revenant-a11y revenant-backup revenant-bugreport revenant-verify revenant-sbom revenant-build-record; do
   if [ -f "$SCRIPT_DIR/tools/$p3a_tool" ]; then
     cp -f "$SCRIPT_DIR/tools/$p3a_tool" "$PATCH_ROOT/usr/local/bin/$p3a_tool"
     chmod +x "$PATCH_ROOT/usr/local/bin/$p3a_tool"
   fi
 done
+if [ -f "$SCRIPT_DIR/keys/revenant-release.pub.example" ]; then
+  mkdir -p "$PATCH_ROOT/etc/revenant"
+  cp -f "$SCRIPT_DIR/keys/revenant-release.pub.example" "$PATCH_ROOT/etc/revenant/minisign.pub.example"
+fi
 if [ -f "$SCRIPT_DIR/OTA-SHA256SUMS" ]; then
   cp -f "$SCRIPT_DIR/OTA-SHA256SUMS" "$PATCH_ROOT/usr/share/revenant/OTA-SHA256SUMS"
 fi
@@ -3579,7 +3584,7 @@ fi
 if [ -f "$SCRIPT_DIR/docs/09-BUGALUGS-ONLINE.md" ]; then
   cp -f "$SCRIPT_DIR/docs/09-BUGALUGS-ONLINE.md" "$PATCH_ROOT/usr/local/share/doc/revenant-os/" 2>/dev/null || true
 fi
-for doc_name in 10-BETA-ROADMAP.md 11-PACKS.md 12-FIRST-RUN.md 13-ELECTRONICS-BENCH.md 14-HEALTH-AND-SECURITY.md 15-FIELD-TOOLS.md 16-ACCESSIBILITY.md 17-BACKUP-AND-RESCUE.md 18-RELEASE-ENGINEERING.md; do
+for doc_name in 10-BETA-ROADMAP.md 11-PACKS.md 12-FIRST-RUN.md 13-ELECTRONICS-BENCH.md 14-HEALTH-AND-SECURITY.md 15-FIELD-TOOLS.md 16-ACCESSIBILITY.md 17-BACKUP-AND-RESCUE.md 18-RELEASE-ENGINEERING.md 19-VM-TEST-CHECKLIST.md 20-RELEASE-PLAN.md; do
   if [ -f "$SCRIPT_DIR/docs/$doc_name" ]; then
     cp -f "$SCRIPT_DIR/docs/$doc_name" "$PATCH_ROOT/usr/local/share/doc/revenant-os/" 2>/dev/null || true
   fi
@@ -3755,12 +3760,13 @@ AUDIO_AUTO_EOF
 chown -R 1001:1001 "$PATCH_ROOT/home/user" 2>/dev/null || true
 chown -R 1000:1000 "$PATCH_ROOT/home/revenant" 2>/dev/null || true
 
-echo "[*] Configuring UFW firewall rules..."
+echo "[*] Configuring UFW firewall rules (SSH installed, disabled by default on new installs)..."
 chroot "$PATCH_ROOT" ufw default deny incoming 2>/dev/null || true
 chroot "$PATCH_ROOT" ufw default allow outgoing 2>/dev/null || true
-chroot "$PATCH_ROOT" ufw allow 22/tcp 2>/dev/null || true
+chroot "$PATCH_ROOT" ufw delete allow 22/tcp 2>/dev/null || true
 chroot "$PATCH_ROOT" ufw --force enable 2>/dev/null || true
 chroot "$PATCH_ROOT" systemctl enable ufw 2>/dev/null || true
+chroot "$PATCH_ROOT" systemctl disable ssh ssh.socket 2>/dev/null || true
 
 echo "[*] Ensuring live environment sudoers and default passwords..."
 LIVE_HASH=$(openssl passwd -6 "revenant")
@@ -4184,12 +4190,13 @@ CFG_EOF
 
 chroot /mnt/target update-initramfs -u -k all >> "$LOG" 2>&1 || true
 
-echo "88"; echo "# Configuring hardened firewall (UFW)..."
+echo "88"; echo "# Configuring hardened firewall (UFW; SSH disabled by default)..."
 chroot /mnt/target ufw default deny incoming >> "$LOG" 2>&1 || true
 chroot /mnt/target ufw default allow outgoing >> "$LOG" 2>&1 || true
-chroot /mnt/target ufw allow 22/tcp >> "$LOG" 2>&1 || true
+chroot /mnt/target ufw delete allow 22/tcp >> "$LOG" 2>&1 || true
 chroot /mnt/target ufw --force enable >> "$LOG" 2>&1 || true
 chroot /mnt/target systemctl enable ufw >> "$LOG" 2>&1 || true
+chroot /mnt/target systemctl disable ssh ssh.socket >> "$LOG" 2>&1 || true
 
 echo "90"; echo "# Installing GRUB bootloader..."
 grub-install --target=i386-pc --boot-directory=/mnt/target/boot --recheck "$DRIVE" >> "$LOG" 2>&1 || true
@@ -4380,6 +4387,11 @@ check_iso_size_budget() {
   return 0
 }
 check_iso_size_budget "$WORKSPACE_DIR/image/live/filesystem.squashfs"
+
+if [ -x "$SCRIPT_DIR/tools/revenant-build-record" ]; then
+  SQFS_BYTES=$(stat -c '%s' "$WORKSPACE_DIR/image/live/filesystem.squashfs" 2>/dev/null || echo 0)
+  python3 "$SCRIPT_DIR/tools/revenant-build-record" --repo "$SCRIPT_DIR" --out-dir "$SCRIPT_DIR/docs/build-records" --models-dir "$PATCH_ROOT/opt/models" --dpkg-status "$PATCH_ROOT/var/lib/dpkg/status" --squashfs-bytes "$SQFS_BYTES" 2>/dev/null || true
+fi
 
 echo "[*] Building 1.1 Build 21.2 ISO with hybrid bootloader..."
 TMP_ISO="/var/tmp/revenant_os_1.1_build21.2.iso"
