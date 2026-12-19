@@ -3,7 +3,7 @@
   "version": "1.2.0",
   "build": "22.0",
   "display": "Revenant OS 1.2 (Build 22.0 - Bugalugs Online, Optional Packs & Electronics Bench)",
-  "channel": "beta",
+  "channel": "stable",
   "target_hardware": "Panasonic Toughbook CF-52 & Field Laptops",
   "release_date": "2026-12-19",
   "kernel": "6.1.0-50-amd64",

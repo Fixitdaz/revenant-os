@@ -1,5 +1,5 @@
 {
-  "generated_utc": "2026-12-19T11:56:49Z",
+  "generated_utc": "2026-12-19T14:50:40Z",
   "git_commit": "unavailable",
   "git_branch": "unavailable",
   "git_dirty": false,
@@ -8,7 +8,7 @@
     "version": "1.2.0",
     "build": "22.0",
     "display": "Revenant OS 1.2 (Build 22.0 - Bugalugs Online, Optional Packs & Electronics Bench)",
-    "channel": "beta",
+    "channel": "stable",
     "target_hardware": "Panasonic Toughbook CF-52 & Field Laptops",
     "release_date": "2026-12-19",
     "kernel": "6.1.0-50-amd64",
@@ -51,7 +51,7 @@
       "sha256": "cc324af070c2ecbfd324a30884d2f951a7ff756aba85cb811a6ec436933bb046"
     }
   ],
-  "squashfs_bytes": 3629424640,
+  "squashfs_bytes": 3629420544,
   "reproducibility": {
     "is_bit_for_bit_reproducible": false,
     "pinned": [

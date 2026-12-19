@@ -3177,6 +3177,10 @@ fi
 if [ -f "$SCRIPT_DIR/OTA-SHA256SUMS" ]; then
   cp -f "$SCRIPT_DIR/OTA-SHA256SUMS" "$PATCH_ROOT/usr/share/revenant/OTA-SHA256SUMS"
 fi
+if [ -f "$SCRIPT_DIR/OTA-SHA256SUMS.minisig" ]; then
+  cp -f "$SCRIPT_DIR/OTA-SHA256SUMS.minisig" "$PATCH_ROOT/usr/share/revenant/OTA-SHA256SUMS.minisig"
+  chmod 0644 "$PATCH_ROOT/usr/share/revenant/OTA-SHA256SUMS.minisig"
+fi
 if [ -x "$PATCH_ROOT/usr/local/bin/revenant-sbom" ] && [ -f "$PATCH_ROOT/var/lib/dpkg/status" ]; then
   python3 "$PATCH_ROOT/usr/local/bin/revenant-sbom" --repo "$SCRIPT_DIR" --out-dir "$PATCH_ROOT/usr/local/share/doc/revenant-os/sbom" --dpkg-status "$PATCH_ROOT/var/lib/dpkg/status" 2>/dev/null || true
 fi
@@ -3199,6 +3203,10 @@ if [ -d "$SCRIPT_DIR/packs" ]; then
   cp -f "$SCRIPT_DIR/packs/manifests/"*.json "$PATCH_ROOT/usr/share/revenant/packs/manifests/" 2>/dev/null || true
   cp -f "$SCRIPT_DIR/packs/electronics/parts_db.json" "$PATCH_ROOT/usr/share/revenant/packs/electronics/parts_db.json" 2>/dev/null || true
   cp -f "$SCRIPT_DIR/packs/checksums.sha256" "$PATCH_ROOT/usr/share/revenant/packs/checksums.sha256" 2>/dev/null || true
+  if [ -f "$SCRIPT_DIR/packs/checksums.sha256.minisig" ]; then
+    cp -f "$SCRIPT_DIR/packs/checksums.sha256.minisig" "$PATCH_ROOT/usr/share/revenant/packs/checksums.sha256.minisig" 2>/dev/null || true
+    chmod 0644 "$PATCH_ROOT/usr/share/revenant/packs/checksums.sha256.minisig" 2>/dev/null || true
+  fi
 fi
 if [ -f "$SCRIPT_DIR/tools/revenant-first-run.desktop" ]; then
   cp -f "$SCRIPT_DIR/tools/revenant-first-run.desktop" "$PATCH_ROOT/usr/share/applications/revenant-first-run.desktop"

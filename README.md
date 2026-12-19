@@ -18,24 +18,24 @@
 [![Download ISO](https://img.shields.io/badge/SourceForge-Download_Full_ISO_(3.46_GiB)-orange?style=for-the-badge&logo=sourceforge)](https://sourceforge.net/projects/revenant-os/files/latest/download)
 [![Target](https://img.shields.io/badge/Hardware-Panasonic_Toughbook_CF--52-ff007f?style=for-the-badge&logo=panasonic)](https://github.com/Fixitdaz/revenant-os)
 [![Base](https://img.shields.io/badge/Kernel-Linux_6.1_Debian_Bookworm-purple?style=for-the-badge&logo=debian)](https://github.com/Fixitdaz/revenant-os)
-[![Local Engine](https://img.shields.io/badge/Local_LLM-Qwen2.5--Coder--3B_via_llama--server-brightgreen?style=for-the-badge)](https://github.com/Fixitdaz/revenant-os)
+[![Local Engine](https://img.shields.io/badge/Local_LLM-Qwen2.5--Coder--1.5B_(3B_Optional)-brightgreen?style=for-the-badge)](https://github.com/Fixitdaz/revenant-os)
 [![Voice I/O](https://img.shields.io/badge/Voice-Whisper_STT_+_Piper_TTS-yellow?style=for-the-badge)](https://github.com/Fixitdaz/revenant-os)
 [![Release Channels](https://img.shields.io/badge/Channels-Stable_&_Beta-blue?style=for-the-badge)](https://github.com/Fixitdaz/revenant-os)
 
 > [!IMPORTANT]
-> **Revenant OS 1.2 (Build 22.0 Beta / Release Candidate) — Bugalugs Online, Optional Packs, Electronics Bench & Verified OTA**  
-> **Build 21.2 is skipped.** Features below are marked **Beta** until the v1.2.0 Build 22.0 ISO is uploaded. Existing ISO installs test via `sudo revenant-update --beta`:
+> **Revenant OS 1.2.0 (Build 22.0 Stable) - Bugalugs Online, Optional Packs, Electronics Bench & Verified OTA**  
+> **Build 21.2 is skipped.** GitHub Releases split volumes (`.001` + `.002`) are live now, while the single-file SourceForge ISO upload awaits FRS restoration (Ticket #28595). Existing ISO installs upgrade via `sudo revenant-update`:
 > - **Multi-Persona Field Agent (`revenant-agent`)**: Switch between `/general`, `/mechanic`, `/electronics`, `/sysadmin`, and `/ham` (`ham` CLI), powered by local offline `Qwen2.5-Coder` (`/local`, `1.5B` in base ISO; `3B` optional with >= 6 GB RAM and your confirmation) or optional on-demand `OmniRoute` cloud routing (`/cloud`, off until chosen). Local mode sends nothing over the network; see [Privacy](./wiki/Privacy.md).
 > - **Safety Guardrails (`/kamikaze`)**: Commands require confirmation by default, and destructive commands require typed `YES`. Autonomous `/kamikaze` chaining is opt-in (`/kamikaze on` / `off`).
-> - **New Commands (Beta until 22.0 upload)**:
->   - `revenant-verify check` — verify installed Revenant OS files against `OTA-SHA256SUMS` and detached `minisign` signatures (verified with `/etc/revenant/minisign.pub`)
->   - `revenant-sbom` — generate the Software Bill of Materials (`SBOM.md`, `sbom-spdx.json`, `LICENCE-SUMMARY.md`)
->   - `revenant-build-record` — record build inputs, package/model checksums, and reproducibility info
->   - `/bench` — enter deterministic Electronics Bench Mode inside `revenant-agent`
->   - `/health` — view the 10-second Toughbook hardware & SMART health dashboard
->   - `/security` — inspect UFW, listening ports, SSH state (disabled by default on new installs; key-only + UFW rate limit when enabled), what leaves this machine, and confirmed file wipe
->   - `/models` — list, benchmark, select, download, or delete local GGUF models
-> - **Full Beta Suite**: **Bugalugs Online** (`Super+B`), **Optional Role Packs** (`revenant-packs`), **First-Run Setup Wizard** (`revenant-first-run`), **Field & Accessibility Suites** (`/field`, `/a11y`), and **USB Backup & Sanitised Bug Reports** (`/backup`, `/bugreport`). See the [**21-Page Wiki Manual**](./wiki/Home.md) and [**09–20 Docs**](./docs/18-RELEASE-ENGINEERING.md).
+> - **New Commands**:
+>   - `revenant-verify check`: verify installed Revenant OS files against `OTA-SHA256SUMS` and detached `minisign` signatures (verified with `/etc/revenant/minisign.pub`)
+>   - `revenant-sbom`: generate the Software Bill of Materials (`SBOM.md`, `sbom-spdx.json`, `LICENCE-SUMMARY.md`)
+>   - `revenant-build-record`: record build inputs, package/model checksums, and reproducibility info
+>   - `/bench`: enter deterministic Electronics Bench Mode inside `revenant-agent`
+>   - `/health`: view the 10-second Toughbook hardware & SMART health dashboard
+>   - `/security`: inspect UFW, listening ports, SSH state (disabled by default on new installs; key-only + UFW rate limit when enabled), what leaves this machine, and confirmed file wipe
+>   - `/models`: list, benchmark, select, download, or delete local GGUF models
+> - **Full v1.2.0 Suite**: **Bugalugs Online** (`Super+B`), **Optional Role Packs** (`revenant-packs`), **First-Run Setup Wizard** (`revenant-first-run`), **Field & Accessibility Suites** (`/field`, `/a11y`), and **USB Backup & Sanitised Bug Reports** (`/backup`, `/bugreport`). See the [**21-Page Wiki Manual**](./wiki/Home.md) and [**09–20 Docs**](./docs/18-RELEASE-ENGINEERING.md).
 
 ---
 

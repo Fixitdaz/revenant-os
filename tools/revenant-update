@@ -3747,6 +3747,7 @@ mkdir -p /etc/revenant
 sync_bugalugs_asset "keys/revenant-release.pub.example" "/etc/revenant/minisign.pub.example" "0644"
 sync_bugalugs_asset "keys/revenant-release.pub" "/etc/revenant/minisign.pub" "0644"
 [ -s "$OTA_SUMS_FILE" ] && cp -f "$OTA_SUMS_FILE" /usr/share/revenant/OTA-SHA256SUMS && chmod 0644 /usr/share/revenant/OTA-SHA256SUMS
+[ -s "${OTA_SUMS_FILE}.minisig" ] && cp -f "${OTA_SUMS_FILE}.minisig" /usr/share/revenant/OTA-SHA256SUMS.minisig && chmod 0644 /usr/share/revenant/OTA-SHA256SUMS.minisig
 sync_bugalugs_asset "packs/electronics/parts_db.json" "/usr/share/revenant/electronics/parts_db.json" "0644"
 sync_bugalugs_asset "packs/electronics/parts_db.json" "/usr/share/revenant/packs/electronics/parts_db.json" "0644"
 sync_bugalugs_asset "tools/bugalugs-offline.html" "/usr/share/revenant/bugalugs-offline.html" "0644"
@@ -3756,6 +3757,11 @@ sync_bugalugs_asset "tools/revenant-security.desktop" "/usr/share/applications/r
 sync_bugalugs_asset "tools/revenant-first-run.desktop" "/usr/share/applications/revenant-first-run.desktop" "0644"
 sync_bugalugs_asset "tools/revenant-first-run-autostart.desktop" "/etc/xdg/autostart/revenant-first-run.desktop" "0644"
 sync_bugalugs_asset "packs/checksums.sha256" "/usr/share/revenant/packs/checksums.sha256" "0644"
+if [ -n "$REPO_ROOT_LOCAL" ] && [ -s "$REPO_ROOT_LOCAL/packs/checksums.sha256.minisig" ]; then
+  cp -f "$REPO_ROOT_LOCAL/packs/checksums.sha256.minisig" /usr/share/revenant/packs/checksums.sha256.minisig && chmod 0644 /usr/share/revenant/packs/checksums.sha256.minisig
+elif curl -fsSL -H "Cache-Control: no-cache" --connect-timeout 8 "$RAW_BASE/packs/checksums.sha256.minisig" -o /usr/share/revenant/packs/checksums.sha256.minisig 2>/dev/null || true; then
+  [ -s /usr/share/revenant/packs/checksums.sha256.minisig ] && chmod 0644 /usr/share/revenant/packs/checksums.sha256.minisig || rm -f /usr/share/revenant/packs/checksums.sha256.minisig
+fi
 for pack_m in ham mechanic electronics sysadmin security field accessibility rescue; do
   sync_bugalugs_asset "packs/manifests/${pack_m}.json" "/usr/share/revenant/packs/manifests/${pack_m}.json" "0644"
 done
