@@ -45,6 +45,7 @@ If you memorize only these 7 shortcuts, you can comfortably use i3 every day:
 | **Close Window** | `Windows Key + Shift + Q` | Closes the active window immediately (equivalent to clicking the red `X`). |
 | **Open App Launcher** | `Windows Key + D` | Opens a search bar at the very top of your screen (`dmenu`). Type the name of any program (e.g. `firefox`) and hit `Enter`. |
 | **AI Voice Assistant** | `Windows Key + M` | Activates the Revenant AI Field Agent with microphone listening. |
+| **Bugalugs Online (Muse)** | `Windows Key + B` | Opens Bugalugs Online (`https://muse.ai`), or falls back to Revenant Local Agent (Offline). |
 | **Instant Help** | `Windows Key + F1` | Pops open the on-screen Quick Reference Cheat Sheet. |
 | **Switch to XFCE** | Type `switch-to-xfce` | Drops you instantly back into the full graphical mouse desktop without rebooting. |
 | **Log Out / Exit i3** | `Windows Key + Shift + E` | Shows a red bar at the top asking if you want to exit. Click **"Yes, exit i3"** to return to the login screen. |
@@ -197,6 +198,7 @@ Revenant OS is deeply integrated into i3:
   * Zero duplicate windows are opened.
   * Your speech is transcribed and pre-filled directly into the interactive prompt buffer (`revenant ❯ ...`). Hit **Enter** to submit!
 * **`Ctrl + Alt + M`**: Alternative voice hotkey.
+* **`Windows Key + B`**: Opens **Bugalugs Online (Muse)** (`https://muse.ai`) in a dedicated Vivaldi app window with an isolated profile, or shows the honest offline fallback to **Revenant Local Agent (Offline)**.
 * **`Windows Key + F1`**: On-screen Quick Reference manual.
 
 ---
@@ -225,6 +227,7 @@ Keep this table handy or press **`Windows Key + F1`** inside i3 anytime:
 | **Core** | `Windows Key + F1` | Show On-Screen Help & Cheat Sheet |
 | **AI** | `Windows Key + M` | AI Voice Assistant (Microphone Mode) |
 | **AI** | `Ctrl + Alt + M` | Secondary Voice Assistant Hotkey |
+| **AI** | `Windows Key + B` | Open Bugalugs Online (Muse) / Offline Fallback |
 | **Navigation** | `Windows Key + Arrow Keys` | Move Focus (Left / Right / Up / Down) |
 | **Navigation** | `Windows Key + J / K / L / ;` | Move Focus (Vim-style Left/Down/Up/Right) |
 | **Moving** | `Windows Key + Shift + Arrow Keys` | Shift Window Position |

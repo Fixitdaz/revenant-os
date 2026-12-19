@@ -38,7 +38,7 @@ Revenant OS features isolated release channels to ensure rock-solid stability wh
   sudo revenant-update --force
   ```
 - **Offline Snapshot & Instant Rollback**:
-  Before applying any update, `revenant-update` automatically snapshots `/usr/local/bin/{revenant-agent,ai,revenant-update}` and `/etc/revenant/version.json` into `/var/backups/revenant-ota/latest/`. If an experimental beta update ever misbehaves in the field, restore the previous snapshot **100% offline**:
+  Before applying any update, `revenant-update` automatically snapshots `/usr/local/bin/{revenant-agent,ai,revenant-update,bugalugs,bugalugs-bridge}`, `/usr/share/revenant/bugalugs-offline.html`, `/usr/share/applications/bugalugs-online.desktop`, `/usr/local/share/doc/revenant-os/09-BUGALUGS-ONLINE.md`, and `/etc/revenant/version.json` into `/var/backups/revenant-ota/latest/` (recording absence markers for newly added Bugalugs files so rollback removes them cleanly). If an experimental beta update ever misbehaves in the field, restore the previous snapshot **100% offline**:
   ```bash
   sudo revenant-update --rollback
   ```
@@ -96,15 +96,16 @@ Every time `revenant-update` is executed with an active internet connection, it 
 ### Tier 3: Universal Terminal AI & Desktop Control
 - Updates `/usr/local/bin/ai` for instant command-line prompting and `--mic` voice input queries. Running `ai` without arguments drops straight into the interactive Revenant Custom Agent.
 - Deploys `/usr/local/bin/revenant-voice` instant voice agent launcher.
+- Deploys `/usr/local/bin/bugalugs`, `/usr/local/bin/bugalugs-bridge`, `/usr/share/revenant/bugalugs-offline.html`, and `/usr/local/share/doc/revenant-os/09-BUGALUGS-ONLINE.md` for **Bugalugs Online (Muse)**.
 - Connects terminal AI responses to offline Piper neural text-to-speech.
-- Deploys `Start_AI_Engine.desktop`, `Revenant_Agent.desktop`, and `Revenant_Voice.desktop` to user desktops.
+- Deploys `Start_AI_Engine.desktop`, `Revenant_Agent.desktop` (`Revenant Local Agent (Offline)`), `Revenant_Voice.desktop`, and `Bugalugs_Online.desktop` to user desktops.
 - Deploys the `revenant-services` status monitor and launcher.
 
 ### Tier 3.5: Dual Desktop Environments, Dark Theme & Hotkeys
 - Verifies that `i3`, `i3status`, `dmenu`, and wallpaper utilities are installed.
 - Installs `/usr/local/bin/switch-to-i3` and `/usr/local/bin/switch-to-xfce` commands.
 - **Desktop Clutter Cleanup**: Cleans up redundant `Switch_to_i3.desktop` and `Switch_to_XFCE.desktop` shortcuts from user desktops (the session selector on the LightDM login screen handles environment choice).
-- **Global Voice Hotkey**: Configures `Super + M` (and `Ctrl + Alt + M`) to instantly pop open the floating Revenant Voice Assistant terminal.
+- **Global Voice & Online Hotkeys**: Configures `Super + M` (and `Ctrl + Alt + M`) for the floating local Revenant Voice Assistant terminal, and `Super + B` (`$mod+b` in i3, `<Super>b` in XFCE) for **Bugalugs Online (Muse)** (`/usr/local/bin/bugalugs`).
 - **Cyber Dark Theme & Obsidian Top Bar**: Sets `Adwaita-dark`, `Papirus-Dark`, and applies GTK3 CSS to transform the XFCE top panel into a solid obsidian black bar (`#0b0f17`) with crisp white/cyan text.
 - Cleans up persistent autologin configurations in `/etc/lightdm/lightdm.conf.d/` so the LightDM greeter displays properly on boot, allowing user selection and session choice.
 
