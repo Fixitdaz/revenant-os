@@ -21,7 +21,7 @@ Every new suite adds download time and SquashFS size. Because ISO-9660 has a 4.0
 | **Phase 2** | Electronics Bench Suite (deterministic calculators, USB serial ID, curated part/SMD DB, formulas, datasheet indexer, bench notes, skill pack) | **Implemented on `beta` (testing)** |
 | **Phase 3A** | Health, Security, Model Manager & Bugalugs Handoff (`revenant-health`, `revenant-security`, `revenant-models`, `security` pack, `~/Bugalugs-Outbox`/`Inbox`) | **Implemented on `beta` (testing)** |
 | **Phase 3B** | Field Tools, Accessibility Pack, Backup & Rescue (`revenant-field`, `orca`/dyslexia pack, USB backup, sanitised bugreport) | Implemented (Beta WSL tested) |
-| **Phase 4** | Release Engineering (signed/checksummed OTA, ISO/pack SHA256, SBOM, repeatable VM test checklist, size budget, changelog) | Planned |
+| **Phase 4** | Release Engineering (checksummed OTA, ISO/pack SHA256, SBOM, MIT licence fix, size budget, signing/SSH design, VM checklist, release notes) | 4A Implemented (Beta WSL tested); 4B Planned |
 
 ---
 

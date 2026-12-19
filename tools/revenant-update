@@ -74,7 +74,7 @@ for arg in "$@"; do
         exit 1
       fi
       echo -e "${YELLOW}[*] Rolling back Revenant OS to previous OTA snapshot...${RESET}"
-      for bin_name in revenant-agent ai revenant-update bugalugs bugalugs-bridge revenant-packs revenant-first-run revenant-bench revenant-health revenant-security revenant-models bugalugs-handoff-init revenant-field revenant-a11y revenant-backup revenant-bugreport; do
+      for bin_name in revenant-agent ai revenant-update bugalugs bugalugs-bridge revenant-packs revenant-first-run revenant-bench revenant-health revenant-security revenant-models bugalugs-handoff-init revenant-field revenant-a11y revenant-backup revenant-bugreport revenant-verify revenant-sbom; do
         if [ -f "$BACKUP_DIR/$bin_name" ]; then
           cp -f "$BACKUP_DIR/$bin_name" "/usr/local/bin/$bin_name"
           chmod +x "/usr/local/bin/$bin_name"
@@ -145,7 +145,7 @@ for arg in "$@"; do
       elif [ -f "$BACKUP_DIR/absent_security_desktop" ]; then
         rm -f /usr/share/applications/revenant-security.desktop
       fi
-      for doc_name in 09-BUGALUGS-ONLINE.md 10-BETA-ROADMAP.md 11-PACKS.md 12-FIRST-RUN.md 13-ELECTRONICS-BENCH.md 14-HEALTH-AND-SECURITY.md 15-FIELD-TOOLS.md 16-ACCESSIBILITY.md 17-BACKUP-AND-RESCUE.md; do
+      for doc_name in 09-BUGALUGS-ONLINE.md 10-BETA-ROADMAP.md 11-PACKS.md 12-FIRST-RUN.md 13-ELECTRONICS-BENCH.md 14-HEALTH-AND-SECURITY.md 15-FIELD-TOOLS.md 16-ACCESSIBILITY.md 17-BACKUP-AND-RESCUE.md 18-RELEASE-ENGINEERING.md; do
         if [ -f "$BACKUP_DIR/$doc_name" ]; then
           mkdir -p /usr/local/share/doc/revenant-os
           cp -f "$BACKUP_DIR/$doc_name" "/usr/local/share/doc/revenant-os/$doc_name"
@@ -184,29 +184,102 @@ if [ "$CHANNEL" = "beta" ]; then
   TARGET_BRANCH="beta"
 fi
 
-RAW_BASE="https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/$TARGET_BRANCH"
-RAW_FALLBACK="https://github.com/$REPO_OWNER/$REPO_NAME/raw/$TARGET_BRANCH"
+RAW_BASE="${REVENANT_RAW_BASE_OVERRIDE:-https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/$TARGET_BRANCH}"
+RAW_FALLBACK="${REVENANT_RAW_FALLBACK_OVERRIDE:-https://github.com/$REPO_OWNER/$REPO_NAME/raw/$TARGET_BRANCH}"
+REPO_ROOT_LOCAL="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd || true)"
+
+OTA_SUMS_FILE="$(mktemp /tmp/revenant-ota-sums.XXXXXX)"
+trap 'rm -f "$OTA_SUMS_FILE"' EXIT
+OTA_VERIFIED_OK=0
+OTA_VERIFY_FAILED=0
+OTA_FAILED_FILES=""
+
+atomic_curl_download() {
+  local url="$1"
+  local dest="$2"
+  local resume="${3:-no}"
+  local part_file="${dest}.part"
+  mkdir -p "$(dirname "$dest")"
+  local rc=1
+  if [ "$resume" = "resume" ]; then
+    curl -fsSL -C - --connect-timeout 10 "$url" -o "$part_file" 2>/dev/null && rc=0 || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      rm -f "$part_file"
+      curl -fsSL --connect-timeout 10 "$url" -o "$part_file" 2>/dev/null && rc=0 || rc=$?
+    fi
+  else
+    rm -f "$part_file"
+    curl -fsSL --connect-timeout 10 "$url" -o "$part_file" 2>/dev/null && rc=0 || rc=$?
+  fi
+  if [ "$rc" -eq 0 ] && [ -s "$part_file" ]; then
+    mv -f "$part_file" "$dest"
+    return 0
+  fi
+  rm -f "$part_file"
+  return 1
+}
+
+fetch_ota_sums() {
+  if [ -n "${REVENANT_OTA_SUMS_OVERRIDE:-}" ] && [ -f "${REVENANT_OTA_SUMS_OVERRIDE}" ]; then
+    cp -f "$REVENANT_OTA_SUMS_OVERRIDE" "$OTA_SUMS_FILE"
+    return 0
+  fi
+  if [ -n "$REPO_ROOT_LOCAL" ] && [ -f "$REPO_ROOT_LOCAL/OTA-SHA256SUMS" ] && [ -z "${REVENANT_RAW_BASE_OVERRIDE:-}" ]; then
+    cp -f "$REPO_ROOT_LOCAL/OTA-SHA256SUMS" "$OTA_SUMS_FILE"
+    return 0
+  fi
+  if curl -fsSL -H "Cache-Control: no-cache" --connect-timeout 8 "$RAW_BASE/OTA-SHA256SUMS" -o "$OTA_SUMS_FILE" 2>/dev/null || \
+     curl -fsSL -L -H "Cache-Control: no-cache" --connect-timeout 8 "$RAW_FALLBACK/OTA-SHA256SUMS" -o "$OTA_SUMS_FILE" 2>/dev/null; then
+    [ -s "$OTA_SUMS_FILE" ] && return 0
+  fi
+  return 1
+}
+
+verify_sha256_from_manifest() {
+  local rel_path="$1"
+  local file_path="$2"
+  if [ ! -s "$OTA_SUMS_FILE" ]; then
+    return 2
+  fi
+  local expected
+  expected=$(awk -v p="$rel_path" '$2 == p || $2 == ("*" p) {print tolower($1); exit}' "$OTA_SUMS_FILE" 2>/dev/null || true)
+  if [ -z "$expected" ]; then
+    return 2
+  fi
+  local actual
+  actual=$(sha256sum "$file_path" | awk '{print tolower($1)}')
+  if [ "$actual" = "$expected" ]; then
+    return 0
+  fi
+  echo -e "${RED}[!] SHA-256 mismatch for $rel_path! Expected $expected, got $actual. Refusing unverified file.${RESET}" >&2
+  return 1
+}
 
 echo -e "${CYAN}[*] Testing internet connectivity...${RESET}"
-if ! curl -s --head --connect-timeout 5 https://github.com >/dev/null; then
+if [ -z "${REVENANT_SKIP_NET_CHECK:-}" ] && ! curl -s --head --connect-timeout 5 https://github.com >/dev/null; then
   echo -e "${RED}[!] Internet connection failed. Please connect to a network and try again.${RESET}"
   exit 1
 fi
 echo -e "${GREEN}[✓] Online connection verified.${RESET}"
 
-# Self-update check: ensure the OTA updater script is always running the latest version from GitHub
+fetch_ota_sums || echo -e "${YELLOW}[!] OTA-SHA256SUMS unavailable; self-update will be refused until checksum manifest is reachable.${RESET}"
+
+# Self-update check: verify downloaded updater against OTA-SHA256SUMS before installing or executing
 if [ "$REVENANT_UPDATED" != "1" ]; then
   echo -e "${CYAN}[*] Checking for latest OTA updater script from GitHub...${RESET}"
   TMP_UPDATER=$(mktemp /tmp/revenant-update.XXXXXX)
   if curl -fsSL -H "Cache-Control: no-cache" --connect-timeout 5 "$RAW_BASE/tools/revenant-update" -o "$TMP_UPDATER" 2>/dev/null || \
      curl -fsSL -L -H "Cache-Control: no-cache" --connect-timeout 5 "$RAW_FALLBACK/tools/revenant-update" -o "$TMP_UPDATER" 2>/dev/null; then
     if [ -s "$TMP_UPDATER" ] && ! cmp -s "$TMP_UPDATER" "/usr/local/bin/revenant-update" 2>/dev/null; then
-      cp "$TMP_UPDATER" /usr/local/bin/revenant-update
-      chmod +x /usr/local/bin/revenant-update
-      rm -f "$TMP_UPDATER"
-      echo -e "${GREEN}[✓] OTA updater updated itself to latest release. Re-executing...${RESET}"
-      export REVENANT_UPDATED=1
-      exec /usr/local/bin/revenant-update "$@"
+      if verify_sha256_from_manifest "tools/revenant-update" "$TMP_UPDATER"; then
+        mv -f "$TMP_UPDATER" /usr/local/bin/revenant-update
+        chmod +x /usr/local/bin/revenant-update
+        echo -e "${GREEN}[✓] OTA updater verified (SHA-256) and updated. Re-executing...${RESET}"
+        export REVENANT_UPDATED=1
+        exec /usr/local/bin/revenant-update "$@"
+      else
+        echo -e "${RED}[!] Self-update refused: tools/revenant-update failed SHA-256 verification. Keeping existing updater.${RESET}" >&2
+      fi
     fi
   fi
   rm -f "$TMP_UPDATER"
@@ -369,20 +442,17 @@ rm -f /etc/lightdm/lightdm-gtk-greeter.conf.d/*debian*.conf 2>/dev/null || true
 rm -f /usr/share/lightdm/lightdm-gtk-greeter.conf.d/*debian*.conf 2>/dev/null || true
 rm -f /etc/lightdm/lightdm-gtk-greeter.conf.d/01-revenant.conf 2>/dev/null || true
 
-# Download or install Revenant wallpaper & boot splash if missing
+# Download or install Revenant wallpaper & boot splash if missing (atomic temp download)
 if [ ! -f /usr/share/backgrounds/revenant_bootsplash.png ] || [ "$FORCE" = true ]; then
-  curl -fsSL -o /usr/share/backgrounds/revenant_bootsplash.png \
-    "https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/$TARGET_BRANCH/revenant_bootsplash.png" 2>/dev/null || true
+  atomic_curl_download "$RAW_BASE/revenant_bootsplash.png" /usr/share/backgrounds/revenant_bootsplash.png || true
 fi
 if [ ! -f /usr/share/backgrounds/revenant_wallpaper.jpg ] || [ "$FORCE" = true ]; then
-  curl -fsSL -o /usr/share/backgrounds/revenant_wallpaper.jpg \
-    "https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/$TARGET_BRANCH/revenant_wallpaper.jpg" 2>/dev/null || true
+  atomic_curl_download "$RAW_BASE/revenant_wallpaper.jpg" /usr/share/backgrounds/revenant_wallpaper.jpg || true
 fi
 
 # Deploy Revenant "R" Logo & Avatar for LightDM login box
 if [ ! -f /usr/share/icons/revenant-logo.png ] || [ "$FORCE" = true ]; then
-  curl -fsSL -o /usr/share/icons/revenant-logo.png \
-    "https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/$TARGET_BRANCH/revenant_logo.png" 2>/dev/null || true
+  atomic_curl_download "$RAW_BASE/revenant_logo.png" /usr/share/icons/revenant-logo.png || true
 fi
 
 # Fallback base64 generation of Revenant "R" logo if download was empty
@@ -533,8 +603,7 @@ mkdir -p /opt/llama.cpp /opt/models
 if [ ! -f /opt/llama.cpp/llama-server ] || [ "$FORCE" = true ]; then
   echo -e "${CYAN}  -> Downloading static llama-server binary...${RESET}"
   mkdir -p /tmp/llama_bin
-  curl -fsSL -o /tmp/llama_bin/llama-server.tar.gz https://github.com/ggerganov/llama.cpp/releases/download/b10816/llama-b10816-bin-ubuntu-x64.tar.gz || true
-  if [ -f /tmp/llama_bin/llama-server.tar.gz ]; then
+  if atomic_curl_download "https://github.com/ggerganov/llama.cpp/releases/download/b10816/llama-b10816-bin-ubuntu-x64.tar.gz" /tmp/llama_bin/llama-server.tar.gz resume; then
     tar -xzf /tmp/llama_bin/llama-server.tar.gz -C /tmp/llama_bin/ || true
     find /tmp/llama_bin -name "llama-server" -exec cp {} /opt/llama.cpp/llama-server \; || true
     chmod +x /opt/llama.cpp/llama-server || true
@@ -568,22 +637,20 @@ else
     echo -e "${CYAN}[*] RAM >= 6144 MB (${RAM_MB} MB), but no interactive confirmation or saved '3b' preference; keeping 1.5B.${RESET}"
   fi
   if [ "$DOWNLOAD_3B" = true ]; then
-    echo -e "${CYAN}  -> Downloading Qwen2.5-Coder-3B (Q4_K_M GGUF, ~2.1GB)...${RESET}"
+    echo -e "${CYAN}  -> Downloading Qwen2.5-Coder-3B (Q4_K_M GGUF, ~2.1GB, resumable)...${RESET}"
     mkdir -p /opt/models
-    if curl -L --progress-bar -o /opt/models/qwen2.5-coder-3b-instruct-q4_k_m.gguf \
-      https://huggingface.co/Qwen/Qwen2.5-Coder-3B-Instruct-GGUF/resolve/main/qwen2.5-coder-3b-instruct-q4_k_m.gguf; then
+    if atomic_curl_download "https://huggingface.co/Qwen/Qwen2.5-Coder-3B-Instruct-GGUF/resolve/main/qwen2.5-coder-3b-instruct-q4_k_m.gguf" /opt/models/qwen2.5-coder-3b-instruct-q4_k_m.gguf resume; then
       echo -e "${GREEN}[✓] Qwen2.5-Coder-3B model downloaded successfully.${RESET}"
     else
-      echo -e "${YELLOW}[!] Download of 3B model did not finish; preserving existing model.${RESET}"
+      echo -e "${YELLOW}[!] Download of 3B model did not finish; preserving existing model (.part kept for resume).${RESET}"
     fi
   fi
 fi
 
 # Fallback: if neither 3B nor 1.5B exists, ensure 1.5B is available
 if [ ! -f /opt/models/qwen2.5-coder-3b-instruct-q4_k_m.gguf ] && [ ! -f /opt/models/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf ]; then
-  echo -e "${CYAN}  -> Downloading Qwen2.5-Coder-1.5B (~1.04GB)...${RESET}"
-  curl -L --progress-bar -o /opt/models/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf \
-    https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF/resolve/main/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf || true
+  echo -e "${CYAN}  -> Downloading Qwen2.5-Coder-1.5B (~1.04GB, resumable)...${RESET}"
+  atomic_curl_download "https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF/resolve/main/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf" /opt/models/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf resume || true
 fi
 
 cat << 'SVCEOF' > /etc/systemd/system/llama-server.service
@@ -2477,7 +2544,7 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
         '/cloud', '/cloud start', '/cloud stop', '/cloud free', '/cloud models', '/cloud model', '/cloud config', '/local',
         '/bugalugs', '/bugalugs status', '/bugalugs outbox',
         '/health', '/security', '/security leaves', '/models', '/models list', '/models benchmark',
-    '/field', '/a11y', '/backup', '/bugreport',
+    '/field', '/a11y', '/backup', '/bugreport', '/verify',
         '/packs', '/packs list', '/packs status', '/wizard',
         '/bench', '/bench status', '/bench help', '/ohms', '/resistor', '/smd', '/cap', '/divider', '/led', '/trace',
         '/serial', '/usb', '/part', '/chip', '/component', '/pinout', '/smdmark',
@@ -3203,13 +3270,14 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
                 res = subprocess.run([mod_bin, *sub_args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=35)
                 print(f"\n{CYAN}{res.stdout.strip()}{RESET}\n")
             continue
-        elif cmd_lower in ('/field', '/a11y', '/backup', '/bugreport') or any(cmd_lower.startswith(p + ' ') for p in ('/field', '/a11y', '/backup', '/bugreport')):
+        elif cmd_lower in ('/field', '/a11y', '/backup', '/bugreport', '/verify') or any(cmd_lower.startswith(p + ' ') for p in ('/field', '/a11y', '/backup', '/bugreport', '/verify')):
             cmd_head = cmd_lower.split()[0]
             tool_map = {
                 '/field': 'revenant-field',
                 '/a11y': 'revenant-a11y',
                 '/backup': 'revenant-backup',
                 '/bugreport': 'revenant-bugreport',
+                '/verify': 'revenant-verify',
             }
             tool_name = tool_map[cmd_head]
             tool_bin = f"/usr/local/bin/{tool_name}" if os.path.exists(f"/usr/local/bin/{tool_name}") else shutil.which(tool_name)
@@ -3366,6 +3434,7 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             print(f"  {BOLD}/a11y [status|on|off]{RESET}         Accessibility toggles (large text, contrast, Orca, font)")
             print(f"  {BOLD}/backup [usb|rescue-info|image]{RESET} Verified USB backup & read-only rescue tools")
             print(f"  {BOLD}/bugreport [--preview]{RESET}        Generate sanitised diagnostic bundle (preview before save)")
+            print(f"  {BOLD}/verify [check]{RESET}                Verify installed Revenant files against OTA-SHA256SUMS")
             print(f"  {BOLD}/packs [cmd]{RESET}      Manage optional role packs (list, info, status, install)")
             print(f"  {BOLD}/wizard{RESET}           Rerun the Revenant First-Run Setup Wizard")
             print(f"  {BOLD}/bench [status|help]{RESET} Enter interactive Bench Mode (bench>) or check status")
@@ -3578,20 +3647,48 @@ Terminal=false
 Categories=Development;System;Utility;
 AGENT_DESK_EOF
 
-REPO_ROOT_LOCAL="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd || true)"
 sync_bugalugs_asset() {
   local rel_path="$1"
   local dest_path="$2"
   local mode="${3:-0644}"
-  if [ -n "$REPO_ROOT_LOCAL" ] && [ -f "$REPO_ROOT_LOCAL/$rel_path" ]; then
-    cp -f "$REPO_ROOT_LOCAL/$rel_path" "$dest_path"
+  if [ -n "$REPO_ROOT_LOCAL" ] && [ -f "$REPO_ROOT_LOCAL/$rel_path" ] && [ -z "${REVENANT_RAW_BASE_OVERRIDE:-}" ]; then
+    local tmp_local
+    tmp_local="$(mktemp /tmp/revenant-asset.XXXXXX)"
+    cp -f "$REPO_ROOT_LOCAL/$rel_path" "$tmp_local"
+    if verify_sha256_from_manifest "$rel_path" "$tmp_local"; then
+      mv -f "$tmp_local" "$dest_path"
+      OTA_VERIFIED_OK=$((OTA_VERIFIED_OK + 1))
+    else
+      local vrc=$?
+      if [ "$vrc" -eq 2 ]; then
+        mv -f "$tmp_local" "$dest_path"
+      else
+        rm -f "$tmp_local"
+        OTA_VERIFY_FAILED=$((OTA_VERIFY_FAILED + 1))
+        OTA_FAILED_FILES="${OTA_FAILED_FILES} ${rel_path}"
+        return 1
+      fi
+    fi
   else
     local tmp_asset
     tmp_asset="$(mktemp /tmp/revenant-asset.XXXXXX)"
     if curl -fsSL -H "Cache-Control: no-cache" --connect-timeout 8 "$RAW_BASE/$rel_path" -o "$tmp_asset" 2>/dev/null || \
        curl -fsSL -L -H "Cache-Control: no-cache" --connect-timeout 8 "$RAW_FALLBACK/$rel_path" -o "$tmp_asset" 2>/dev/null; then
       if [ -s "$tmp_asset" ]; then
-        cp -f "$tmp_asset" "$dest_path"
+        if verify_sha256_from_manifest "$rel_path" "$tmp_asset"; then
+          mv -f "$tmp_asset" "$dest_path"
+          OTA_VERIFIED_OK=$((OTA_VERIFIED_OK + 1))
+        else
+          local vrc=$?
+          if [ "$vrc" -eq 2 ]; then
+            mv -f "$tmp_asset" "$dest_path"
+          else
+            rm -f "$tmp_asset"
+            OTA_VERIFY_FAILED=$((OTA_VERIFY_FAILED + 1))
+            OTA_FAILED_FILES="${OTA_FAILED_FILES} ${rel_path}"
+            return 1
+          fi
+        fi
       fi
     fi
     rm -f "$tmp_asset"
@@ -3615,6 +3712,9 @@ sync_bugalugs_asset "tools/revenant-field" "/usr/local/bin/revenant-field" "0755
 sync_bugalugs_asset "tools/revenant-a11y" "/usr/local/bin/revenant-a11y" "0755"
 sync_bugalugs_asset "tools/revenant-backup" "/usr/local/bin/revenant-backup" "0755"
 sync_bugalugs_asset "tools/revenant-bugreport" "/usr/local/bin/revenant-bugreport" "0755"
+sync_bugalugs_asset "tools/revenant-verify" "/usr/local/bin/revenant-verify" "0755"
+sync_bugalugs_asset "tools/revenant-sbom" "/usr/local/bin/revenant-sbom" "0755"
+[ -s "$OTA_SUMS_FILE" ] && cp -f "$OTA_SUMS_FILE" /usr/share/revenant/OTA-SHA256SUMS && chmod 0644 /usr/share/revenant/OTA-SHA256SUMS
 sync_bugalugs_asset "packs/electronics/parts_db.json" "/usr/share/revenant/electronics/parts_db.json" "0644"
 sync_bugalugs_asset "packs/electronics/parts_db.json" "/usr/share/revenant/packs/electronics/parts_db.json" "0644"
 sync_bugalugs_asset "tools/bugalugs-offline.html" "/usr/share/revenant/bugalugs-offline.html" "0644"
@@ -3666,8 +3766,7 @@ fi
 for sk in bash-defensive-patterns electronics-repair linux-troubleshooting pentest-commands planning-with-files automotive-obd2 data-recovery-forensics field-networking-rf amateur-radio-ham; do
   mkdir -p "/usr/share/revenant/skills/$sk"
   if [ ! -f "/usr/share/revenant/skills/$sk/SKILL.md" ] || [ "$FORCE" = true ]; then
-    curl -fsSL --connect-timeout 5 "$RAW_BASE/skills/$sk/SKILL.md" -o "/usr/share/revenant/skills/$sk/SKILL.md" 2>/dev/null || \
-    curl -fsSL -L --connect-timeout 5 "$RAW_FALLBACK/skills/$sk/SKILL.md" -o "/usr/share/revenant/skills/$sk/SKILL.md" 2>/dev/null || true
+    sync_bugalugs_asset "skills/$sk/SKILL.md" "/usr/share/revenant/skills/$sk/SKILL.md" "0644" || true
   fi
 done
 
@@ -3676,11 +3775,11 @@ echo -e "${CYAN}[*] Syncing offline OBD-II / OEM DTC diagnostic databases...${RE
 command -v pdftotext >/dev/null 2>&1 || apt-get install -y --no-install-recommends poppler-utils >/dev/null 2>&1 || true
 mkdir -p /usr/share/revenant/automotive
 if [ ! -s /usr/share/revenant/automotive/dtc_codes.db ] || [ "$FORCE" = true ]; then
-  curl -fsSL --connect-timeout 10 "https://raw.githubusercontent.com/Wal33D/dtc-database/main/data/dtc_codes.db" -o /usr/share/revenant/automotive/dtc_codes.db 2>/dev/null || true
+  atomic_curl_download "https://raw.githubusercontent.com/Wal33D/dtc-database/main/data/dtc_codes.db" /usr/share/revenant/automotive/dtc_codes.db || true
 fi
 if [ ! -s /usr/share/revenant/automotive/obdex_generic.json ] || [ "$FORCE" = true ]; then
-  curl -fsSL --connect-timeout 10 "https://raw.githubusercontent.com/foerbsnavi/OBDex/main/data/generic.min.json" -o /usr/share/revenant/automotive/obdex_generic.json 2>/dev/null || \
-  curl -fsSL --connect-timeout 10 "https://foerbsnavi.github.io/OBDex/generic.min.json" -o /usr/share/revenant/automotive/obdex_generic.json 2>/dev/null || true
+  atomic_curl_download "https://raw.githubusercontent.com/foerbsnavi/OBDex/main/data/generic.min.json" /usr/share/revenant/automotive/obdex_generic.json || \
+  atomic_curl_download "https://foerbsnavi.github.io/OBDex/generic.min.json" /usr/share/revenant/automotive/obdex_generic.json || true
 fi
 for u_home in /root /home/*; do
   if [ -d "$u_home" ]; then
@@ -4360,9 +4459,9 @@ echo ""
 echo -e "${CYAN}${BOLD}[4/5] Verifying Offline Neural Speech Synthesis (Piper)...${RESET}"
 mkdir -p /opt/piper/models
 if [ ! -f /opt/piper/models/en_US-lessac-medium.onnx ]; then
-  echo -e "${CYAN}  -> Downloading neural voice model...${RESET}"
-  curl -fsSL -o /opt/piper/models/en_US-lessac-medium.onnx https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/lessac/medium/en_US-lessac-medium.onnx || true
-  curl -fsSL -o /opt/piper/models/en_US-lessac-medium.onnx.json https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json || true
+  echo -e "${CYAN}  -> Downloading neural voice model (resumable temp)...${RESET}"
+  atomic_curl_download "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/lessac/medium/en_US-lessac-medium.onnx" /opt/piper/models/en_US-lessac-medium.onnx resume || true
+  atomic_curl_download "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json" /opt/piper/models/en_US-lessac-medium.onnx.json || true
 fi
 echo -e "${GREEN}[✓] Offline neural speech synthesis verified.${RESET}"
 
@@ -4371,18 +4470,17 @@ echo ""
 echo -e "${CYAN}${BOLD}[*] Configuring Offline Neural Speech-to-Text (Whisper STT)...${RESET}"
 mkdir -p /opt/whisper/models
 
-# Download Whisper ggml-tiny.en model (~75MB)
+# Download Whisper ggml-tiny.en model (~75MB, atomic resumable)
 if [ ! -f /opt/whisper/models/ggml-tiny.en.bin ] || [ "$FORCE" = true ]; then
   echo -e "${CYAN}  -> Downloading Whisper ggml-tiny.en model (~75MB)...${RESET}"
-  curl -L --progress-bar -o /opt/whisper/models/ggml-tiny.en.bin \
-    https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin || true
+  atomic_curl_download "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin" /opt/whisper/models/ggml-tiny.en.bin resume || true
 fi
 
 # Build or install whisper-cli binary
 if [ ! -f /opt/whisper/whisper-cli ] || [ "$FORCE" = true ]; then
   echo -e "${CYAN}  -> Compiling whisper-cli for Toughbook CPU...${RESET}"
   mkdir -p /tmp/whisper_build
-  if curl -fsSL -o /tmp/whisper_build/whisper.tar.gz https://github.com/ggerganov/whisper.cpp/archive/refs/tags/v1.7.4.tar.gz; then
+  if atomic_curl_download "https://github.com/ggerganov/whisper.cpp/archive/refs/tags/v1.7.4.tar.gz" /tmp/whisper_build/whisper.tar.gz resume; then
     tar -xzf /tmp/whisper_build/whisper.tar.gz -C /tmp/whisper_build/
     cd /tmp/whisper_build/whisper.cpp-1.7.4
     make -j2 whisper-cli 2>/dev/null || cmake -B build && cmake --build build -j2 --target whisper-cli 2>/dev/null || true
@@ -4518,6 +4616,25 @@ cat << EOF > "$LOCAL_VERSION_FILE"
   "last_updated": "$(date -Iseconds)"
 }
 EOF
+
+RECORD_FILE="${REVENANT_UPDATE_RECORD_FILE:-/var/lib/revenant/last-verified-update.json}"
+mkdir -p "$(dirname "$RECORD_FILE")" 2>/dev/null || true
+cat << EOF > "$RECORD_FILE" 2>/dev/null || true
+{
+  "date": "$(date -Iseconds)",
+  "channel": "$CHANNEL",
+  "branch": "$TARGET_BRANCH",
+  "version": "$REMOTE_VER",
+  "build": "$REMOTE_BUILD",
+  "verified_files_ok": $OTA_VERIFIED_OK,
+  "verify_failures": $OTA_VERIFY_FAILED,
+  "failed_files": "${OTA_FAILED_FILES# }"
+}
+EOF
+
+if [ "$OTA_VERIFY_FAILED" -gt 0 ]; then
+  echo -e "${RED}[!] $OTA_VERIFY_FAILED file(s) failed SHA-256 verification and were NOT installed:${OTA_FAILED_FILES}${RESET}" >&2
+fi
 
 echo ""
 echo -e "${GREEN}${BOLD}==========================================================${RESET}"

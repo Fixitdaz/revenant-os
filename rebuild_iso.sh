@@ -1897,7 +1897,7 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
         '/cloud', '/cloud start', '/cloud stop', '/cloud free', '/cloud models', '/cloud model', '/cloud config', '/local',
         '/bugalugs', '/bugalugs status', '/bugalugs outbox',
         '/health', '/security', '/security leaves', '/models', '/models list', '/models benchmark',
-    '/field', '/a11y', '/backup', '/bugreport',
+    '/field', '/a11y', '/backup', '/bugreport', '/verify',
         '/packs', '/packs list', '/packs status', '/wizard',
         '/bench', '/bench status', '/bench help', '/ohms', '/resistor', '/smd', '/cap', '/divider', '/led', '/trace',
         '/serial', '/usb', '/part', '/chip', '/component', '/pinout', '/smdmark',
@@ -2623,13 +2623,14 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
                 res = subprocess.run([mod_bin, *sub_args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=35)
                 print(f"\n{CYAN}{res.stdout.strip()}{RESET}\n")
             continue
-        elif cmd_lower in ('/field', '/a11y', '/backup', '/bugreport') or any(cmd_lower.startswith(p + ' ') for p in ('/field', '/a11y', '/backup', '/bugreport')):
+        elif cmd_lower in ('/field', '/a11y', '/backup', '/bugreport', '/verify') or any(cmd_lower.startswith(p + ' ') for p in ('/field', '/a11y', '/backup', '/bugreport', '/verify')):
             cmd_head = cmd_lower.split()[0]
             tool_map = {
                 '/field': 'revenant-field',
                 '/a11y': 'revenant-a11y',
                 '/backup': 'revenant-backup',
                 '/bugreport': 'revenant-bugreport',
+                '/verify': 'revenant-verify',
             }
             tool_name = tool_map[cmd_head]
             tool_bin = f"/usr/local/bin/{tool_name}" if os.path.exists(f"/usr/local/bin/{tool_name}") else shutil.which(tool_name)
@@ -2786,6 +2787,7 @@ def run_agent_loop(initial_prompt=None, initial_mic=False):
             print(f"  {BOLD}/a11y [status|on|off]{RESET}         Accessibility toggles (large text, contrast, Orca, font)")
             print(f"  {BOLD}/backup [usb|rescue-info|image]{RESET} Verified USB backup & read-only rescue tools")
             print(f"  {BOLD}/bugreport [--preview]{RESET}        Generate sanitised diagnostic bundle (preview before save)")
+            print(f"  {BOLD}/verify [check]{RESET}                Verify installed Revenant files against OTA-SHA256SUMS")
             print(f"  {BOLD}/packs [cmd]{RESET}      Manage optional role packs (list, info, status, install)")
             print(f"  {BOLD}/wizard{RESET}           Rerun the Revenant First-Run Setup Wizard")
             print(f"  {BOLD}/bench [status|help]{RESET} Enter interactive Bench Mode (bench>) or check status")
@@ -3155,12 +3157,18 @@ if [ -f "$SCRIPT_DIR/tools/revenant-bench" ]; then
   cp -f "$SCRIPT_DIR/tools/revenant-bench" "$PATCH_ROOT/usr/local/bin/revenant-bench"
   chmod +x "$PATCH_ROOT/usr/local/bin/revenant-bench"
 fi
-for p3a_tool in revenant-health revenant-security revenant-models bugalugs-handoff-init revenant-field revenant-a11y revenant-backup revenant-bugreport; do
+for p3a_tool in revenant-health revenant-security revenant-models bugalugs-handoff-init revenant-field revenant-a11y revenant-backup revenant-bugreport revenant-verify revenant-sbom; do
   if [ -f "$SCRIPT_DIR/tools/$p3a_tool" ]; then
     cp -f "$SCRIPT_DIR/tools/$p3a_tool" "$PATCH_ROOT/usr/local/bin/$p3a_tool"
     chmod +x "$PATCH_ROOT/usr/local/bin/$p3a_tool"
   fi
 done
+if [ -f "$SCRIPT_DIR/OTA-SHA256SUMS" ]; then
+  cp -f "$SCRIPT_DIR/OTA-SHA256SUMS" "$PATCH_ROOT/usr/share/revenant/OTA-SHA256SUMS"
+fi
+if [ -x "$PATCH_ROOT/usr/local/bin/revenant-sbom" ] && [ -f "$PATCH_ROOT/var/lib/dpkg/status" ]; then
+  python3 "$PATCH_ROOT/usr/local/bin/revenant-sbom" --repo "$SCRIPT_DIR" --out-dir "$PATCH_ROOT/usr/local/share/doc/revenant-os/sbom" --dpkg-status "$PATCH_ROOT/var/lib/dpkg/status" 2>/dev/null || true
+fi
 for p3a_desk in revenant-health.desktop revenant-security.desktop; do
   if [ -f "$SCRIPT_DIR/tools/$p3a_desk" ]; then
     cp -f "$SCRIPT_DIR/tools/$p3a_desk" "$PATCH_ROOT/usr/share/applications/$p3a_desk"
@@ -3571,7 +3579,7 @@ fi
 if [ -f "$SCRIPT_DIR/docs/09-BUGALUGS-ONLINE.md" ]; then
   cp -f "$SCRIPT_DIR/docs/09-BUGALUGS-ONLINE.md" "$PATCH_ROOT/usr/local/share/doc/revenant-os/" 2>/dev/null || true
 fi
-for doc_name in 10-BETA-ROADMAP.md 11-PACKS.md 12-FIRST-RUN.md 13-ELECTRONICS-BENCH.md 14-HEALTH-AND-SECURITY.md 15-FIELD-TOOLS.md 16-ACCESSIBILITY.md 17-BACKUP-AND-RESCUE.md; do
+for doc_name in 10-BETA-ROADMAP.md 11-PACKS.md 12-FIRST-RUN.md 13-ELECTRONICS-BENCH.md 14-HEALTH-AND-SECURITY.md 15-FIELD-TOOLS.md 16-ACCESSIBILITY.md 17-BACKUP-AND-RESCUE.md 18-RELEASE-ENGINEERING.md; do
   if [ -f "$SCRIPT_DIR/docs/$doc_name" ]; then
     cp -f "$SCRIPT_DIR/docs/$doc_name" "$PATCH_ROOT/usr/local/share/doc/revenant-os/" 2>/dev/null || true
   fi
@@ -4350,6 +4358,28 @@ EOF
 
 echo "[*] Packaging patched SquashFS (xz compression)..."
 mksquashfs "$PATCH_ROOT" "$WORKSPACE_DIR/image/live/filesystem.squashfs" -comp xz -b 1M
+
+check_iso_size_budget() {
+  local sqfs_path="$1"
+  local warn_bytes=3758096384   # 3.50 GiB
+  local fail_bytes=4133906022   # 3.85 GiB
+  local limit_bytes=4294967295  # 4.00 GiB ISO-9660 single-file ceiling
+  local sz_bytes="${REVENANT_TEST_SQUASHFS_BYTES:-}"
+  if [ -z "$sz_bytes" ]; then
+    sz_bytes=$(stat -c '%s' "$sqfs_path")
+  fi
+  local headroom_mb=$(( (limit_bytes - sz_bytes) / 1048576 ))
+  local sz_mb=$(( sz_bytes / 1048576 ))
+  echo "[*] SquashFS size: ${sz_mb} MiB (${sz_bytes} bytes) | Headroom before 4 GiB ceiling: ${headroom_mb} MiB"
+  if [ "$sz_bytes" -ge "$fail_bytes" ]; then
+    echo "[!] ERROR: SquashFS exceeds 3.85 GiB budget (${sz_bytes} >= ${fail_bytes}). Move large packages into optional packs before building." >&2
+    return 1
+  elif [ "$sz_bytes" -ge "$warn_bytes" ]; then
+    echo "[!] WARNING: SquashFS exceeds 3.50 GiB warning threshold (${sz_bytes} >= ${warn_bytes})." >&2
+  fi
+  return 0
+}
+check_iso_size_budget "$WORKSPACE_DIR/image/live/filesystem.squashfs"
 
 echo "[*] Building 1.1 Build 21.2 ISO with hybrid bootloader..."
 TMP_ISO="/var/tmp/revenant_os_1.1_build21.2.iso"

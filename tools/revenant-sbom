@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+"""Revenant OS Software Bill of Materials (SBOM) & Licence Summary Generator.
+
+Author: fixitdaztv
+Date: 2026-12-19
+
+Generates:
+- SBOM.md: Human-readable inventory separating Revenant OS original MIT work
+           from upstream Debian packages and optional role packs.
+- sbom-spdx.json: Machine-readable SPDX 2.3 JSON document.
+- LICENCE-SUMMARY.md: Licence breakdown flagging non-free, proprietary, or
+                      unclear packages explicitly for user review.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shutil
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+
+# Upstream packages known to use non-free / proprietary / source-available licences
+NON_FREE_OR_PROPRIETARY_HINTS: Dict[str, str] = {
+    "vivaldi-stable": "Proprietary (Vivaldi End User License Agreement; Chromium core is BSD)",
+    "bitwarden": "GPL-3.0-only (desktop client) with Bitwarden SDK/brand terms; verify commercial/redistributable terms",
+    "firmware-iwlwifi": "Non-free redistributable firmware (Intel binary firmware licence)",
+    "firmware-realtek": "Non-free redistributable firmware (Realtek binary firmware licence)",
+    "firmware-misc-nonfree": "Non-free redistributable firmware (various vendor licences)",
+    "firmware-amd-graphics": "Non-free redistributable firmware (AMD binary firmware licence)",
+}
+
+
+def read_dpkg_packages(dpkg_status: Optional[Path] = None) -> Tuple[List[Dict[str, Any]], str]:
+    """Read installed Debian packages from dpkg-query or a supplied status file."""
+    if dpkg_status is not None and dpkg_status.is_file():
+        pkgs: List[Dict[str, Any]] = []
+        blocks = dpkg_status.read_text(encoding="utf-8", errors="replace").strip().split("\n\n")
+        for blk in blocks:
+            fields: Dict[str, str] = {}
+            for line in blk.splitlines():
+                if ":" in line and not line.startswith(" "):
+                    k, v = line.split(":", 1)
+                    fields[k.strip()] = v.strip()
+            if "Package" in fields and "installed" in fields.get("Status", "installed"):
+                name = fields["Package"]
+                sec = fields.get("Section", "unknown")
+                licence = NON_FREE_OR_PROPRIETARY_HINTS.get(
+                    name,
+                    "Non-free (Debian section)" if "non-free" in sec else "Debian main (GPL/MIT/BSD/Apache; see /usr/share/doc/<pkg>/copyright)",
+                )
+                pkgs.append(
+                    {
+                        "name": name,
+                        "version": fields.get("Version", "unknown"),
+                        "installed_kb": int(fields.get("Installed-Size", "0") or 0),
+                        "section": sec,
+                        "licence": licence,
+                        "source": fields.get("Source", name),
+                    }
+                )
+        return pkgs, f"dpkg status file ({dpkg_status})"
+
+    if shutil.which("dpkg-query"):
+        res = subprocess.run(
+            ["dpkg-query", "-W", "-f=${Package}\t${Version}\t${Installed-Size}\t${Section}\t${Source}\n"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            pkgs = []
+            for line in res.stdout.splitlines():
+                parts = line.split("\t")
+                if len(parts) < 4:
+                    continue
+                name, ver, kb_str, sec = parts[0], parts[1], parts[2], parts[3]
+                src = parts[4] if len(parts) > 4 and parts[4] else name
+                licence = NON_FREE_OR_PROPRIETARY_HINTS.get(
+                    name,
+                    "Non-free (Debian section)" if "non-free" in sec else "Debian main (GPL/MIT/BSD/Apache; see /usr/share/doc/<pkg>/copyright)",
+                )
+                pkgs.append(
+                    {
+                        "name": name,
+                        "version": ver,
+                        "installed_kb": int(kb_str) if kb_str.isdigit() else 0,
+                        "section": sec,
+                        "licence": licence,
+                        "source": src,
+                    }
+                )
+            return pkgs, "live dpkg-query"
+
+    return [], "unavailable (not running on Debian/dpkg host; run inside ISO chroot or live Toughbook for full dpkg inventory)"
+
+
+def read_pack_manifests(repo: Path) -> List[Dict[str, Any]]:
+    manifests_dir = repo / "packs" / "manifests"
+    packs: List[Dict[str, Any]] = []
+    if not manifests_dir.is_dir():
+        return packs
+    for mf in sorted(manifests_dir.glob("*.json")):
+        try:
+            data = json.loads(mf.read_text(encoding="utf-8"))
+            data["_manifest_file"] = mf.name
+            packs.append(data)
+        except Exception:
+            continue
+    return packs
+
+
+def collect_revenant_components(repo: Path) -> List[Dict[str, str]]:
+    items: List[Dict[str, str]] = []
+    for sub, comp_type in (("tools", "Revenant CLI/Desktop Tool"), ("docs", "Revenant Documentation")):
+        d = repo / sub
+        if d.is_dir():
+            for p in sorted(d.iterdir()):
+                if p.is_file() and not p.name.startswith("."):
+                    items.append({"name": p.relative_to(repo).as_posix(), "type": comp_type, "licence": "MIT"})
+    if (repo / "rebuild_iso.sh").is_file():
+        items.append({"name": "rebuild_iso.sh", "type": "ISO Build Script", "licence": "MIT"})
+    if (repo / "packs" / "electronics" / "parts_db.json").is_file():
+        items.append({"name": "packs/electronics/parts_db.json", "type": "Curated Component DB", "licence": "MIT"})
+    return items
+
+
+def generate_sbom(repo: Path, out_dir: Path, dpkg_status: Optional[Path] = None) -> int:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    ver_file = repo / "version.json"
+    os_ver = "1.1.0"
+    os_build = "21.2"
+    if ver_file.is_file():
+        vdata = json.loads(ver_file.read_text(encoding="utf-8"))
+        os_ver = str(vdata.get("version", os_ver))
+        os_build = str(vdata.get("build", os_build))
+
+    rev_components = collect_revenant_components(repo)
+    packs = read_pack_manifests(repo)
+    dpkg_pkgs, dpkg_source = read_dpkg_packages(dpkg_status)
+
+    # 1. Human-readable SBOM.md
+    md_lines: List[str] = [
+        f"# Revenant OS Software Bill of Materials (v{os_ver} Build {os_build})",
+        "",
+        f"Generated: `{now_iso}`",
+        f"Upstream package source: `{dpkg_source}`",
+        "",
+        "> **Licence Scope:** Only Revenant OS original tools, scripts, manifests, and docs below are MIT licensed. Upstream Debian packages, firmware, and third-party apps keep their own respective licences.",
+        "",
+        "## 1. Revenant OS Original Components (MIT License)",
+        "",
+        "| Component | Type | Licence |",
+        "| :--- | :--- | :--- |",
+    ]
+    for c in rev_components:
+        md_lines.append(f"| `{c['name']}` | {c['type']} | {c['licence']} |")
+
+    md_lines.extend(["", "## 2. Optional Role Packs", "", "| Pack | Version | Download / Disk | APT Packages | Licence Note |", "| :--- | :--- | :--- | :--- | :--- |"])
+    for p in packs:
+        apts = ", ".join(p.get("apt_packages", [])) or "none"
+        md_lines.append(
+            f"| `{p.get('name')}` | {p.get('version', '1.0.0')} | ~{p.get('download_size_mb', 0)} MB / ~{p.get('installed_size_mb', 0)} MB | `{apts}` | Manifest MIT; APT packages carry upstream licences |"
+        )
+
+    md_lines.extend(["", "## 3. Upstream Base System Packages", ""])
+    if not dpkg_pkgs:
+        md_lines.append(f"Upstream dpkg inventory unavailable on this host ({dpkg_source}). Run `sudo revenant-sbom` inside the Debian ISO chroot or on a booted Toughbook.")
+    else:
+        md_lines.append(f"Total upstream packages recorded: **{len(dpkg_pkgs)}**")
+        md_lines.append("")
+        md_lines.append("| Package | Version | Installed (KB) | Section | Licence |")
+        md_lines.append("| :--- | :--- | ---: | :--- | :--- |")
+        for pkg in dpkg_pkgs:
+            md_lines.append(f"| `{pkg['name']}` | `{pkg['version']}` | {pkg['installed_kb']} | `{pkg['section']}` | {pkg['licence']} |")
+
+    (out_dir / "SBOM.md").write_text("\n".join(md_lines) + "\n", encoding="utf-8")
+
+    # 2. Machine-readable SPDX 2.3 JSON
+    spdx_packages: List[Dict[str, Any]] = []
+    for idx, c in enumerate(rev_components, start=1):
+        spdx_packages.append(
+            {
+                "SPDXID": f"SPDXRef-Revenant-{idx}",
+                "name": c["name"],
+                "versionInfo": f"{os_ver}-build{os_build}",
+                "licenseConcluded": "MIT",
+                "licenseDeclared": "MIT",
+                "downloadLocation": "https://github.com/Fixitdaz/revenant-os",
+                "copyrightText": "Copyright (c) 2026 fixitdaztv",
+            }
+        )
+    for idx, pkg in enumerate(dpkg_pkgs, start=1):
+        spdx_lic = "NOASSERTION" if "Non-free" in pkg["licence"] or "Proprietary" in pkg["licence"] else "NOASSERTION"
+        spdx_packages.append(
+            {
+                "SPDXID": f"SPDXRef-Deb-{idx}-{re.sub(r'[^A-Za-z0-9.-]', '-', pkg['name'])}",
+                "name": pkg["name"],
+                "versionInfo": pkg["version"],
+                "licenseConcluded": spdx_lic,
+                "licenseDeclared": spdx_lic,
+                "downloadLocation": f"https://packages.debian.org/bookworm/{pkg['name']}",
+                "comment": f"Section: {pkg['section']}; {pkg['licence']}",
+            }
+        )
+
+    spdx_doc = {
+        "spdxVersion": "SPDX-2.3",
+        "dataLicense": "CC0-1.0",
+        "SPDXID": "SPDXRef-DOCUMENT",
+        "name": f"Revenant-OS-{os_ver}-build{os_build}",
+        "documentNamespace": f"https://github.com/Fixitdaz/revenant-os/spdx/{os_ver}-build{os_build}",
+        "creationInfo": {
+            "created": now_iso,
+            "creators": ["Tool: revenant-sbom-1.0"],
+        },
+        "packages": spdx_packages,
+    }
+    (out_dir / "sbom-spdx.json").write_text(json.dumps(spdx_doc, indent=2) + "\n", encoding="utf-8")
+
+    # 3. Licence summary flagging non-free / unclear components
+    flagged = [p for p in dpkg_pkgs if ("Non-free" in p["licence"] or "Proprietary" in p["licence"] or p["name"] in NON_FREE_OR_PROPRIETARY_HINTS)]
+    lic_lines: List[str] = [
+        f"# Revenant OS Licence Summary (v{os_ver} Build {os_build})",
+        "",
+        "- **Revenant OS Original Work**: MIT License (`Copyright (c) 2026 fixitdaztv`) covering `tools/`, `packs/manifests/`, `rebuild_iso.sh`, and `docs/`.",
+        "- **Upstream Base Packages & Kernel**: Governed by their individual upstream licences (GPL-2.0, GPL-3.0, LGPL, Apache-2.0, BSD, MIT, MPL). Never describe the full ISO as MIT licensed.",
+        "",
+        "## Flagged Non-Free, Proprietary, or Unclear Components",
+        "",
+    ]
+    if flagged:
+        for fpkg in flagged:
+            lic_lines.append(f"- `{fpkg['name']}` ({fpkg['version']}): {fpkg['licence']}")
+    else:
+        lic_lines.append("Known non-free/proprietary candidates to check in Debian chroot builds:")
+        for name, note in NON_FREE_OR_PROPRIETARY_HINTS.items():
+            lic_lines.append(f"- `{name}`: {note}")
+    (out_dir / "LICENCE-SUMMARY.md").write_text("\n".join(lic_lines) + "\n", encoding="utf-8")
+
+    print(f"SBOM written to {out_dir}: SBOM.md, sbom-spdx.json ({len(spdx_packages)} entries), LICENCE-SUMMARY.md")
+    return 0
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    p = argparse.ArgumentParser(prog="revenant-sbom", description="Generate Revenant OS SBOM and Licence Summary")
+    p.add_argument("--repo", default=".", help="Path to Revenant OS repository root")
+    p.add_argument("--out-dir", default="/usr/local/share/doc/revenant-os/sbom", help="Output directory for SBOM files")
+    p.add_argument("--dpkg-status", help="Optional path to dpkg status file (for offline/chroot testing)")
+    args = p.parse_args(argv)
+    dpkg_path = Path(args.dpkg_status) if args.dpkg_status else None
+    return generate_sbom(Path(args.repo).resolve(), Path(args.out_dir), dpkg_path)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -167,9 +167,12 @@ Explore our dedicated documentation in the [`docs/`](./docs) directory:
 - [**15: Field & Navigation Tools**](./docs/15-FIELD-TOOLS.md) - Offline OpenStreetMap extracts (`viking`), live GPS (`gpsd`), Maidenhead grid/bearing, torch/SOS, first-aid reference, solar estimator, and field power mode (`/field`).
 - [**16: Accessibility & Assistive Suite**](./docs/16-ACCESSIBILITY.md) - Large text, high contrast, Orca screen reader, OpenDyslexic font, sticky/slow keys, and reversible toggles (`/a11y`).
 - [**17: Backup, Rescue & Sanitised Bug Reports**](./docs/17-BACKUP-AND-RESCUE.md) - Verified USB backup with restore instructions, read-only rescue inventory, and sanitised bug-report previews (`/backup`, `/bugreport`).
+- [**18: Release Engineering, Verification & SBOM**](./docs/18-RELEASE-ENGINEERING.md) - Checksum-verified OTA updates, `sha256sum -c` ISO/pack verification, `/verify`, SBOM, ISO size budget, and signing/SSH design reviews.
+
+> **Verify Downloads:** Verify downloaded ISOs with `sha256sum -c SHA256SUMS.txt` and installed Revenant files with `revenant-verify` (`/verify`).
 
 ---
 
 ## 🛡️ License
 
-Revenant OS configuration files, build scripts, and custom integrations are released under the **MIT License**. Third-party Linux kernel components and upstream packages are governed by their respective licenses (GPL, Apache, BSD).
+Revenant OS original configuration files, build scripts, custom tools, and documentation are released under the **MIT License** (see [LICENSE](./LICENSE)). Third-party Linux kernel components and upstream packages remain governed by their own respective licences (GPL, Apache, BSD, and vendor licences).
