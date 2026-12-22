@@ -15,7 +15,7 @@
 
 [![SourceForge Rising Star](https://img.shields.io/badge/SourceForge-Rising_Star_Award_Winner-gold?style=for-the-badge&logo=sourceforge)](https://sourceforge.net/projects/revenant-os/)
 [![Build Status](https://img.shields.io/badge/build-1.2_Build_22.0-00f0ff?style=for-the-badge&logo=linux)](https://github.com/Fixitdaz/revenant-os/releases)
-[![Download ISO](https://img.shields.io/badge/GitHub-Download_Split_ISO_(3.46_GiB)-orange?style=for-the-badge&logo=github)](https://github.com/Fixitdaz/revenant-os/releases/tag/v1.2.0-build22.0)
+[![Download ISO](https://img.shields.io/badge/SourceForge-Download_Full_ISO_(3.46_GiB)-orange?style=for-the-badge&logo=sourceforge)](https://sourceforge.net/projects/revenant-os/files/latest/download)
 [![Target](https://img.shields.io/badge/Hardware-Panasonic_Toughbook_CF--52-ff007f?style=for-the-badge&logo=panasonic)](https://github.com/Fixitdaz/revenant-os)
 [![Base](https://img.shields.io/badge/Kernel-Linux_6.1_Debian_Bookworm-purple?style=for-the-badge&logo=debian)](https://github.com/Fixitdaz/revenant-os)
 [![Local Engine](https://img.shields.io/badge/Local_LLM-Qwen2.5--Coder--1.5B_(3B_Optional)-brightgreen?style=for-the-badge)](https://github.com/Fixitdaz/revenant-os)
@@ -24,7 +24,7 @@
 
 > [!IMPORTANT]
 > **Revenant OS 1.2.0 (Build 22.0 Stable) - Bugalugs Online, Optional Packs, Electronics Bench & Verified OTA**  
-> **Build 21.2 is skipped.** GitHub Releases split volumes (`.001` + `.002`) are live now, while the single-file SourceForge ISO upload awaits FRS restoration (Ticket #28595). Existing ISO installs upgrade via `sudo revenant-update`:
+> **Build 21.2 is skipped.** Download the full single-file ISO from [SourceForge](https://sourceforge.net/projects/revenant-os/files/latest/download) or the split volumes (`.001` + `.002`) from [GitHub Releases](https://github.com/Fixitdaz/revenant-os/releases/tag/v1.2.0-build22.0). Existing ISO installs upgrade via `sudo revenant-update`:
 > - **Multi-Persona Field Agent (`revenant-agent`)**: Switch between `/general`, `/mechanic`, `/electronics`, `/sysadmin`, and `/ham` (`ham` CLI), powered by local offline `Qwen2.5-Coder` (`/local`, `1.5B` in base ISO; `3B` optional with >= 6 GB RAM and your confirmation) or optional on-demand `OmniRoute` cloud routing (`/cloud`, off until chosen). Local mode sends nothing over the network; see [Privacy](./wiki/Privacy.md).
 > - **Safety Guardrails (`/kamikaze`)**: Commands require confirmation by default, and destructive commands require typed `YES`. Autonomous `/kamikaze` chaining is opt-in (`/kamikaze on` / `off`).
 > - **New Commands**:
@@ -35,7 +35,7 @@
 >   - `/health`: view the 10-second Toughbook hardware & SMART health dashboard
 >   - `/security`: inspect UFW, listening ports, SSH state (disabled by default on new installs; key-only + UFW rate limit when enabled), what leaves this machine, and confirmed file wipe
 >   - `/models`: list, benchmark, select, download, or delete local GGUF models
-> - **Full v1.2.0 Suite**: **Bugalugs Online** (`Super+B`), **Optional Role Packs** (`revenant-packs`), **First-Run Setup Wizard** (`revenant-first-run`), **Field & Accessibility Suites** (`/field`, `/a11y`), and **USB Backup & Sanitised Bug Reports** (`/backup`, `/bugreport`). See the [**21-Page Wiki Manual**](./wiki/Home.md) and [**09–20 Docs**](./docs/18-RELEASE-ENGINEERING.md).
+> - **Full v1.2.0 Suite**: **Bugalugs Online** (`Super+B`), **Optional Role Packs** (`revenant-packs`), **First-Run Setup Wizard** (`revenant-first-run`), **Field & Accessibility Suites** (`/field`, `/a11y`), and **USB Backup & Sanitised Bug Reports** (`/backup`, `/bugreport`). See the [**22-Page Wiki Manual**](./wiki/Home.md) and [**09–20 Docs**](./docs/18-RELEASE-ENGINEERING.md).
 
 ---
 
@@ -120,7 +120,9 @@ Instead of relying on mandatory cloud subscriptions, external API keys, or accou
 ## 🚀 Installation & Quick Start
 
 1. **Download the ISO**:
-   - **GitHub Releases Split Volumes (Available Now)**:
+   - **Direct Full ISO (Single-Click Download)**:
+     [**Download `revenant_os_1.2_build22.0.iso` from SourceForge**](https://sourceforge.net/projects/revenant-os/files/latest/download) *(high-speed global mirror network)*
+   - **Alternative Mirror (GitHub Releases Split Volumes)**:
      Download [`revenant_os_1.2_build22.0.iso.001`](https://github.com/Fixitdaz/revenant-os/releases/tag/v1.2.0-build22.0), [`revenant_os_1.2_build22.0.iso.002`](https://github.com/Fixitdaz/revenant-os/releases/tag/v1.2.0-build22.0), `SHA256SUMS.txt`, and `SHA256SUMS.txt.minisig`, then join the split volumes:
      - **Windows (Command Prompt / PowerShell)**:
        ```cmd
@@ -130,8 +132,6 @@ Instead of relying on mandatory cloud subscriptions, external API keys, or accou
        ```bash
        cat revenant_os_1.2_build22.0.iso.001 revenant_os_1.2_build22.0.iso.002 > revenant_os_1.2_build22.0.iso
        ```
-   - **Single-File Full ISO (SourceForge)**:
-     `revenant_os_1.2_build22.0.iso` is coming to [SourceForge Files](https://sourceforge.net/projects/revenant-os/files/) once SourceForge File Release System (FRS) Ticket #28595 is restored and mirror-verified.
    - **Verify Checksum & Signature Before Flashing**:
      ```bash
      sha256sum -c SHA256SUMS.txt
