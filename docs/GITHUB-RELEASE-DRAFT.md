@@ -38,4 +38,4 @@
 | 21-page operating manual (`wiki/*.md`) + 3 audit/publish reports | Drafted (local) | Unpublished until Daz approves |
 | `revenant_os_1.2_build22.0.iso`, split `.001`/`.002`, `SHA256SUMS.txt` | Done (final) | `3,713,308,672` bytes (`75c68671fbd921703ae8a0e88347847b6b8ebfd38d683e7e21901606212ee85f`); `.001` (`3f4e2c23...`) + `.002` (`88d76fb0...`) + `SHA256SUMS.txt` verified |
 | Offline `minisign` keypair & `.minisig` signatures | Done (signed) | Public key `RWT3xUijARr0+hTnVZLHmZtvEYyZgBtM2Wo0Z+/slml4Iqs4F0kC5CLd` in `keys/revenant-release.pub`; private key strictly outside repo at `D:\fixit\Documents\revenant-release.key` |
-| ISO boot test, `beta` -> `main` merge, tag, GitHub Release | Ready / Publishing | Promoted to `main` as `v1.2.0-build22.0`; SourceForge FRS ISO upload awaits Ticket #28595 |
+| ISO boot test, `beta` -> `main` merge, tag, GitHub Release, SourceForge FRS upload | Complete | Promoted to `main` as `v1.2.0-build22.0`; GitHub Release and SourceForge `v1.2-Build22.0/` both uploaded |

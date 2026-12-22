@@ -1,7 +1,7 @@
 # Revenant OS v1.2.0 (Build 22.0) Release Notes
 
 > [!NOTE]
-> **Stable Release:** Version `1.2.0` (Build `22.0`) supersedes the unuploaded Build `21.2` release and ships all Phase 1 through Phase 4B features, signed with `minisign` (`RWT3xUijARr0+hTnVZLHmZtvEYyZgBtM2Wo0Z+/slml4Iqs4F0kC5CLd`). Split ISO volumes (`.001` + `.002`) are live on GitHub Releases; the single-file ISO upload to SourceForge awaits FRS restoration (Ticket #28595).
+> **Stable Release:** Version `1.2.0` (Build `22.0`) supersedes Build `21.2` and ships all Phase 1 through Phase 4B features, signed with `minisign` (`RWT3xUijARr0+hTnVZLHmZtvEYyZgBtM2Wo0Z+/slml4Iqs4F0kC5CLd`). The full single-file ISO is live on [SourceForge Files](https://sourceforge.net/projects/revenant-os/files/latest/download), and split ISO volumes (`.001` + `.002`) are available on GitHub Releases.
 
 ---
 
@@ -36,7 +36,7 @@ To roll back immediately to your previous working snapshot (works offline):
 sudo revenant-update --rollback
 ```
 
-## Known Issues & What To Test
+## Known Issues & Notes
 
-- **SourceForge FRS Upload**: Single-file ISO upload (`revenant_os_1.2_build22.0.iso`) to SourceForge is pending SourceForge Support Ticket #28595 (`Build 21.2` was skipped). Split volumes (`.001` + `.002`) are available on GitHub Releases with reassembly instructions and `SHA256SUMS.txt.minisig`.
+- **Mirror Options**: Full single-file ISO (`revenant_os_1.2_build22.0.iso`) is hosted on SourceForge Files (`v1.2-Build22.0/`); split volumes (`.001` + `.002`) are hosted on GitHub Releases with reassembly instructions and `SHA256SUMS.txt.minisig`.
 - **Deferred Base Trims**: Duplicate `nodejs`, `pocketsphinx-en-us`, and `libflite1` remain in the base ISO until reverse dependencies are verified inside a live Debian 12 chroot/VM.

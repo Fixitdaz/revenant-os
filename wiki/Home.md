@@ -15,7 +15,7 @@
 
 [![SourceForge Rising Star](https://img.shields.io/badge/SourceForge-Rising_Star_Award_Winner-gold?style=for-the-badge&logo=sourceforge)](https://sourceforge.net/projects/revenant-os/)
 [![Build Status](https://img.shields.io/badge/build-1.2_Build_22.0_Stable-00f0ff?style=for-the-badge&logo=linux)](https://github.com/Fixitdaz/revenant-os/releases)
-[![Download ISO](https://img.shields.io/badge/GitHub-Download_Split_ISO_(3.46_GiB)-orange?style=for-the-badge&logo=github)](https://github.com/Fixitdaz/revenant-os/releases/tag/v1.2.0-build22.0)
+[![Download ISO](https://img.shields.io/badge/SourceForge-Download_Full_ISO_(3.46_GiB)-orange?style=for-the-badge&logo=sourceforge)](https://sourceforge.net/projects/revenant-os/files/latest/download)
 [![Target](https://img.shields.io/badge/Hardware-Panasonic_Toughbook_CF--52-ff007f?style=for-the-badge)](https://github.com/Fixitdaz/revenant-os)
 [![Base](https://img.shields.io/badge/Kernel-Linux_6.1_Debian_Bookworm-purple?style=for-the-badge&logo=debian)](https://github.com/Fixitdaz/revenant-os)
 [![License](https://img.shields.io/badge/License-MIT_(Original_Work)-green?style=for-the-badge)](https://github.com/Fixitdaz/revenant-os/blob/main/LICENSE)
@@ -26,7 +26,7 @@
 
 ## Download & Verification Notice (v1.2.0 Build 22.0)
 
-Build `21.2` is skipped. **v1.2.0 (Build 22.0)** is the current stable release. Split ISO volumes (`.001` + `.002`) are live on GitHub Releases now, and the single-file ISO upload to SourceForge waits for FRS restoration (Ticket #28595). Each download link is published only after that file is uploaded and checksum-verified.
+Build `21.2` is skipped. **v1.2.0 (Build 22.0)** is the current stable release. Download the full single-file ISO from [SourceForge Files](https://sourceforge.net/projects/revenant-os/files/latest/download) or the split ISO volumes (`.001` + `.002`) from [GitHub Releases](https://github.com/Fixitdaz/revenant-os/releases/tag/v1.2.0-build22.0).
 
 Verify your ISO before flashing a USB drive:
 
