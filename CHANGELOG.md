@@ -1,7 +1,7 @@
-# Revenant OS v1.2.0 (Build 22.0) Release Notes
+# Revenant OS v1.2.0 (Build 22.1) Release Notes
 
 > [!NOTE]
-> **Stable Release:** Version `1.2.0` (Build `22.0`) supersedes Build `21.2` and ships all Phase 1 through Phase 4B features, signed with `minisign` (`RWT3xUijARr0+hTnVZLHmZtvEYyZgBtM2Wo0Z+/slml4Iqs4F0kC5CLd`). The full single-file ISO is live on [SourceForge Files](https://sourceforge.net/projects/revenant-os/files/latest/download), and split ISO volumes (`.001` + `.002`) are available on GitHub Releases.
+> **Stable Release:** Version `1.2.0` (Build `22.1`) supersedes Build `22.0` / `21.2` and ships all Phase 1 through Phase 4B features plus CF-52 live-test fixes, signed with `minisign` (`RWT3xUijARr0+hTnVZLHmZtvEYyZgBtM2Wo0Z+/slml4Iqs4F0kC5CLd`). The full single-file ISO is live on [SourceForge Files](https://sourceforge.net/projects/revenant-os/files/latest/download), and split ISO volumes (`.001` + `.002`) are available on GitHub Releases.
 
 ---
 
@@ -19,11 +19,12 @@
 
 - **MIT Licence Correction**: Root `LICENSE` updated from GPL-3.0 to MIT (`Copyright (c) 2026 fixitdaztv`) for Revenant OS original tools, scripts, and docs to match `README.md` and SourceForge. Upstream packages remain under their own licences.
 - **Ham & Model OTA Gating**: `revenant-update` no longer installs heavy Ham APT packages unless the `ham` pack is installed, and no longer downloads the 2.1 GB 3B model silently on machines under 6 GB RAM.
-- **New-Install SSH Default**: `openssh-server` remains installed on new ISOs but is disabled by default until you enable it in the wizard or `revenant-security ssh enable` (which configures key-only login, root login off, and UFW rate limiting). Existing OTA installs keep their current SSH settings untouched.
+- **New-Install SSH Default & Fail2Ban**: `openssh-server` remains installed on new ISOs but is disabled by default until you enable it in the wizard or `revenant-security ssh enable` (which configures key-only login, root login off, and UFW `limit 22/tcp` rate limiting). `fail2ban` ships with `backend = systemd` for the `sshd` jail, and OTA updates preserve existing `jail.local`, SSH, and Tailscale states.
+- **Build 22.1 Live-Test Fixes**: Pre-installed `tailscale` (disabled by default, `/var/lib/tailscale` `0700` root-owned, zero auto-join), `/etc/os-release` synced dynamically from `version.json`, searchable timezone picker in `revenant-first-run`, UFW `limit 22/tcp`, and CF-52 Bluetooth 2.1 hardware notes.
 
 ## Upgrade & Rollback Instructions
 
-To upgrade an existing Revenant OS install to v1.2.0 Build 22.0:
+To upgrade an existing Revenant OS install to v1.2.0 Build 22.1:
 
 ```bash
 sudo revenant-update --stable
@@ -38,5 +39,5 @@ sudo revenant-update --rollback
 
 ## Known Issues & Notes
 
-- **Mirror Options**: Full single-file ISO (`revenant_os_1.2_build22.0.iso`) is hosted on SourceForge Files (`v1.2-Build22.0/`); split volumes (`.001` + `.002`) are hosted on GitHub Releases with reassembly instructions and `SHA256SUMS.txt.minisig`.
+- **Mirror Options**: Full single-file ISO (`revenant_os_1.2_build22.1.iso`) is hosted on SourceForge Files (`v1.2-Build22.1/`); split volumes (`.001` + `.002`) are hosted on GitHub Releases with reassembly instructions and `SHA256SUMS.txt.minisig`.
 - **Deferred Base Trims**: Duplicate `nodejs`, `pocketsphinx-en-us`, and `libflite1` remain in the base ISO until reverse dependencies are verified inside a live Debian 12 chroot/VM.

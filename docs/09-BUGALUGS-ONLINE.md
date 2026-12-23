@@ -69,13 +69,20 @@ You can open Bugalugs Online in four ways:
 
 If you want your Muse agent to reach SSH or diagnostic services on your Toughbook over a private encrypted network, Revenant OS includes `bugalugs-bridge`.
 
-- Tailscale is **not** installed in the base ISO, never auto-joins on boot, and never enables Tailscale Funnel.
-- `bugalugs-bridge setup` checks whether Tailscale is installed. If not, it explains the download size (~23 to 30 MB), installed size (~44 to 55 MB), `iptables` dependency, and official Bookworm apt repository, and asks you to type `YES` before installing or running `tailscale up`.
+- Tailscale is **pre-installed** in Revenant OS with `tailscaled` **disabled by default** (no auto-join, no Funnel, no exit node, and no subnet routes) and `/var/lib/tailscale` owned by `root` (`0700`).
+- If `tailscale` is absent on an older install, `bugalugs-bridge setup` explains the download size (~41.2 MB), installed size (~79.1 MB on disk), `iptables` dependency, and official Debian Bookworm apt repository, and asks you to type `YES` before installing or enabling `tailscaled` on boot and running `tailscale up`.
 
 ```bash
-bugalugs-bridge setup    # Interactive confirmation before installing or joining
+bugalugs-bridge setup    # Interactive confirmation before enabling tailscaled & tailscale up
 bugalugs-bridge status   # Check install, daemon, tailnet IP, and Funnel (off)
 bugalugs-bridge down     # Disconnect from the tailnet
+
+# Direct opt-in / opt-out equivalents:
+sudo systemctl enable --now tailscaled
+sudo tailscale up
+tailscale ip -4
+sudo tailscale down
+sudo systemctl disable --now tailscaled
 ```
 
 ### Recommended Tailscale ACL Example

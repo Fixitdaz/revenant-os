@@ -14,7 +14,7 @@
 > **Sovereign, Local-First Agentic AI Linux Operating System for Panasonic Toughbooks & Field Laptops**
 
 [![SourceForge Rising Star](https://img.shields.io/badge/SourceForge-Rising_Star_Award_Winner-gold?style=for-the-badge&logo=sourceforge)](https://sourceforge.net/projects/revenant-os/)
-[![Build Status](https://img.shields.io/badge/build-1.2_Build_22.0-00f0ff?style=for-the-badge&logo=linux)](https://github.com/Fixitdaz/revenant-os/releases)
+[![Build Status](https://img.shields.io/badge/build-1.2_Build_22.1-00f0ff?style=for-the-badge&logo=linux)](https://github.com/Fixitdaz/revenant-os/releases)
 [![Download ISO](https://img.shields.io/badge/SourceForge-Download_Full_ISO_(3.46_GiB)-orange?style=for-the-badge&logo=sourceforge)](https://sourceforge.net/projects/revenant-os/files/latest/download)
 [![Target](https://img.shields.io/badge/Hardware-Panasonic_Toughbook_CF--52-ff007f?style=for-the-badge&logo=panasonic)](https://github.com/Fixitdaz/revenant-os)
 [![Base](https://img.shields.io/badge/Kernel-Linux_6.1_Debian_Bookworm-purple?style=for-the-badge&logo=debian)](https://github.com/Fixitdaz/revenant-os)
@@ -23,8 +23,8 @@
 [![Release Channels](https://img.shields.io/badge/Channels-Stable_&_Beta-blue?style=for-the-badge)](https://github.com/Fixitdaz/revenant-os)
 
 > [!IMPORTANT]
-> **Revenant OS 1.2.0 (Build 22.0 Stable) - Bugalugs Online, Optional Packs, Electronics Bench & Verified OTA**  
-> **Build 21.2 is skipped.** Download the full single-file ISO from [SourceForge](https://sourceforge.net/projects/revenant-os/files/latest/download) or the split volumes (`.001` + `.002`) from [GitHub Releases](https://github.com/Fixitdaz/revenant-os/releases/tag/v1.2.0-build22.0). Existing ISO installs upgrade via `sudo revenant-update`:
+> **Revenant OS 1.2.0 (Build 22.1 Stable) - Bugalugs Online, Optional Packs, Electronics Bench & Verified OTA**  
+> **Build 21.2 is skipped.** Download the full single-file ISO from [SourceForge](https://sourceforge.net/projects/revenant-os/files/latest/download) or the split volumes (`.001` + `.002`) from [GitHub Releases](https://github.com/Fixitdaz/revenant-os/releases/tag/v1.2.0-build22.1). Existing ISO installs upgrade via `sudo revenant-update`:
 > - **Multi-Persona Field Agent (`revenant-agent`)**: Switch between `/general`, `/mechanic`, `/electronics`, `/sysadmin`, and `/ham` (`ham` CLI), powered by local offline `Qwen2.5-Coder` (`/local`, `1.5B` in base ISO; `3B` optional with >= 6 GB RAM and your confirmation) or optional on-demand `OmniRoute` cloud routing (`/cloud`, off until chosen). Local mode sends nothing over the network; see [Privacy](./wiki/Privacy.md).
 > - **Safety Guardrails (`/kamikaze`)**: Commands require confirmation by default, and destructive commands require typed `YES`. Autonomous `/kamikaze` chaining is opt-in (`/kamikaze on` / `off`).
 > - **New Commands**:
@@ -82,7 +82,7 @@ Instead of relying on mandatory cloud subscriptions, external API keys, or accou
   - **On-the-Fly Switching**: Run `switch-to-i3` or `switch-to-xfce` in any terminal to switch environments instantly without rebooting.
 
 ### 5. 🚜 Panasonic Toughbook CF-52 Hardware Hardening & Security
-- **Hardened System Firewall (UFW) & SSH Default**: Pre-installed and active by default (`ufw status`), denying all unsolicited incoming connections. On new Build 22.0 installs, `openssh-server` is installed but **disabled by default**; enabling it via the first-run wizard or `sudo revenant-security ssh enable` sets key-only login, disables password/root login, and applies UFW rate limiting on `22/tcp`. Existing installs keep their current SSH state over OTA.
+- **Hardened System Firewall (UFW) & SSH Default**: Pre-installed and active by default (`ufw status`), denying all unsolicited incoming connections. On new Build 22.1 installs, `openssh-server` is installed but **disabled by default**; enabling it via the first-run wizard or `sudo revenant-security ssh enable` sets key-only login, disables password/root login, and applies UFW rate limiting on `22/tcp`. Existing installs keep their current SSH state over OTA.
 - **Legacy Graphics Acceleration**: Out-of-the-box configuration for Intel GMA 4500MHD / Intel HD graphics via `xserver-xorg-video-intel` and Mesa 3D DRI acceleration.
 - **Toughbook Hotkey & Chassis Drivers**: Automatic loading of `panasonic-laptop` kernel driver for hotkeys, brightness controls, battery sensors, and thermal management.
 - **Wireless Drivers**: Firmware for Intel PRO/Wireless & Centrino (`firmware-iwlwifi`), Atheros (`firmware-atheros`), Realtek, and Broadcom.
@@ -100,7 +100,7 @@ Instead of relying on mandatory cloud subscriptions, external API keys, or accou
   sudo revenant-update
   ```
 - **Dual Release Channels**:
-  - **Stable Channel** (default): Tracks verified production releases (`main` — Build 22.0):
+  - **Stable Channel** (default): Tracks verified production releases (`main` — Build 22.1):
     ```bash
     sudo revenant-update --stable
     ```
@@ -121,16 +121,16 @@ Instead of relying on mandatory cloud subscriptions, external API keys, or accou
 
 1. **Download the ISO**:
    - **Direct Full ISO (Single-Click Download)**:
-     [**Download `revenant_os_1.2_build22.0.iso` from SourceForge**](https://sourceforge.net/projects/revenant-os/files/latest/download) *(high-speed global mirror network)*
+     [**Download `revenant_os_1.2_build22.1.iso` from SourceForge**](https://sourceforge.net/projects/revenant-os/files/latest/download) *(high-speed global mirror network)*
    - **Alternative Mirror (GitHub Releases Split Volumes)**:
-     Download [`revenant_os_1.2_build22.0.iso.001`](https://github.com/Fixitdaz/revenant-os/releases/tag/v1.2.0-build22.0), [`revenant_os_1.2_build22.0.iso.002`](https://github.com/Fixitdaz/revenant-os/releases/tag/v1.2.0-build22.0), `SHA256SUMS.txt`, and `SHA256SUMS.txt.minisig`, then join the split volumes:
+     Download [`revenant_os_1.2_build22.1.iso.001`](https://github.com/Fixitdaz/revenant-os/releases/tag/v1.2.0-build22.1), [`revenant_os_1.2_build22.1.iso.002`](https://github.com/Fixitdaz/revenant-os/releases/tag/v1.2.0-build22.1), `SHA256SUMS.txt`, and `SHA256SUMS.txt.minisig`, then join the split volumes:
      - **Windows (Command Prompt / PowerShell)**:
        ```cmd
-       copy /b revenant_os_1.2_build22.0.iso.001 + revenant_os_1.2_build22.0.iso.002 revenant_os_1.2_build22.0.iso
+       copy /b revenant_os_1.2_build22.1.iso.001 + revenant_os_1.2_build22.1.iso.002 revenant_os_1.2_build22.1.iso
        ```
      - **Linux / macOS**:
        ```bash
-       cat revenant_os_1.2_build22.0.iso.001 revenant_os_1.2_build22.0.iso.002 > revenant_os_1.2_build22.0.iso
+       cat revenant_os_1.2_build22.1.iso.001 revenant_os_1.2_build22.1.iso.002 > revenant_os_1.2_build22.1.iso
        ```
    - **Verify Checksum & Signature Before Flashing**:
      ```bash
@@ -142,7 +142,7 @@ Instead of relying on mandatory cloud subscriptions, external API keys, or accou
    - **Windows**: Use [Rufus](https://rufus.ie/) in *DD Mode* or [BalenaEtcher](https://etcher.balena.io/).
    - **Linux / macOS**:
      ```bash
-     sudo dd if=revenant_os_1.2_build22.0.iso of=/dev/sdX bs=4M status=progress conv=fsync
+     sudo dd if=revenant_os_1.2_build22.1.iso of=/dev/sdX bs=4M status=progress conv=fsync
      ```
 3. **Boot on Panasonic Toughbook CF-52**:
    - Insert USB into Toughbook USB port.
@@ -181,7 +181,7 @@ Explore our dedicated documentation in the [`docs/`](./docs) directory:
 - [**18: Release Engineering, Verification & SBOM**](./docs/18-RELEASE-ENGINEERING.md) - Checksum-verified OTA updates, `sha256sum -c` ISO/pack verification, `/verify`, SBOM, ISO size budget, minisign signing, and SSH defaults.
 - [**19: Repeatable VM & Hardware Checklist**](./docs/19-VM-TEST-CHECKLIST.md) - Pre-release verification checklist, automated test runner, and wiki/docs sync check.
 - [**20: Release & Upload Plan**](./docs/20-RELEASE-PLAN.md) - SourceForge FRS `rsync` upload plan, mirror verification, and project page notes.
-- [**Changelog**](./CHANGELOG.md) and [**Operating Manual Wiki (SourceForge)**](https://sourceforge.net/p/revenant-os/wiki/Home/) - v1.2.0 Build 22.0 release notes and 22 published wiki pages (synced with [`wiki/Home.md`](./wiki/Home.md)).
+- [**Changelog**](./CHANGELOG.md) and [**Operating Manual Wiki (SourceForge)**](https://sourceforge.net/p/revenant-os/wiki/Home/) - v1.2.0 Build 22.1 release notes and 22 published wiki pages (synced with [`wiki/Home.md`](./wiki/Home.md)).
 
 > **Verify Downloads:** Verify downloaded ISOs with `sha256sum -c SHA256SUMS.txt` and installed Revenant files with `revenant-verify` (`/verify`).
 

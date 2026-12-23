@@ -72,7 +72,7 @@ echo "=== [7/7] version.json guard ==="
 python3 - << 'PY'
 import json, pathlib
 v = json.loads(pathlib.Path("version.json").read_text(encoding="utf-8"))
-assert v["version"] == "1.2.0" and v["build"] == "22.0", f"Unexpected version.json: {v}"
-print("version.json verified: 1.2.0 Build 22.0")
+assert v["version"] == "1.2.0" and v["build"] in ("22.0", "22.1"), f"Unexpected version.json: {v}"
+print(f"version.json verified: {v['version']} Build {v['build']}")
 PY
 echo "All automated checks passed."

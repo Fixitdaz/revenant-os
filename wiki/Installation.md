@@ -4,12 +4,12 @@
 
 ## 1. Download & Verify Your ISO
 
-Download `revenant_os_1.2_build22.0.iso` (or the `.001` + `.002` split files from GitHub Releases) along with `SHA256SUMS.txt`.
+Download `revenant_os_1.2_build22.1.iso` (or the `.001` + `.002` split files from GitHub Releases) along with `SHA256SUMS.txt`.
 
 If you downloaded split volumes on Linux/WSL, combine them first:
 
 ```bash
-cat revenant_os_1.2_build22.0.iso.* > revenant_os_1.2_build22.0.iso
+cat revenant_os_1.2_build22.1.iso.* > revenant_os_1.2_build22.1.iso
 ```
 
 Verify the checksum before flashing a USB drive:
@@ -25,7 +25,7 @@ Only continue if `sha256sum` prints `OK`.
 Use **BalenaEtcher**, **Rufus** (DD Image mode), or `dd` on Linux:
 
 ```bash
-sudo dd if=revenant_os_1.2_build22.0.iso of=/dev/sdX bs=4M status=progress oflag=sync
+sudo dd if=revenant_os_1.2_build22.1.iso of=/dev/sdX bs=4M status=progress oflag=sync
 ```
 
 Replace `/dev/sdX` with your actual USB stick device, not a partition like `/dev/sdX1`.
@@ -38,7 +38,7 @@ Replace `/dev/sdX` with your actual USB stick device, not a partition like `/dev
 
 ## 4. First-Run Setup Wizard
 
-On v1.2.0 (Build 22.0), `revenant-first-run` starts automatically on your first login (or later via `/wizard` in `revenant-agent`):
+On v1.2.0 (Build 22.1), `revenant-first-run` starts automatically on your first login (or later via `/wizard` in `revenant-agent`):
 - Select your field roles (`General`, `Ham Radio`, `Mechanic`, `Electronics`, `Sysadmin`, `Field`, `Security`, `Accessibility`, `Rescue`) with pack sizes shown before confirmation.
 - Set language, keyboard, units, and time zone.
 - Test your microphone and Piper voice.

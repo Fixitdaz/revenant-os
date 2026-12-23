@@ -158,6 +158,19 @@ for arg in "$@"; do
         cp -f "$BACKUP_DIR/version.json" "$LOCAL_VERSION_FILE"
         echo -e "${GREEN}[✓] Restored $LOCAL_VERSION_FILE${RESET}"
       fi
+      if [ -f "$BACKUP_DIR/os-release" ]; then
+        cp -f "$BACKUP_DIR/os-release" /etc/os-release
+        chmod 0644 /etc/os-release
+        echo -e "${GREEN}[✓] Restored /etc/os-release${RESET}"
+      fi
+      if [ -f "$BACKUP_DIR/fail2ban_jail.local" ]; then
+        mkdir -p /etc/fail2ban
+        cp -f "$BACKUP_DIR/fail2ban_jail.local" /etc/fail2ban/jail.local
+        chmod 0644 /etc/fail2ban/jail.local
+        echo -e "${GREEN}[✓] Restored /etc/fail2ban/jail.local${RESET}"
+      elif [ -f "$BACKUP_DIR/absent_fail2ban_jail_local" ]; then
+        rm -f /etc/fail2ban/jail.local
+      fi
       if [ -f "$BACKUP_DIR/meta.txt" ]; then
         echo -e "${CYAN}$(cat "$BACKUP_DIR/meta.txt")${RESET}"
       fi
@@ -430,6 +443,14 @@ done
 if [ -f "$LOCAL_VERSION_FILE" ]; then
   cp -f "$LOCAL_VERSION_FILE" "$OTA_BACKUP_DIR/version.json"
 fi
+if [ -f /etc/os-release ]; then
+  cp -f /etc/os-release "$OTA_BACKUP_DIR/os-release"
+fi
+if [ -f /etc/fail2ban/jail.local ]; then
+  cp -f /etc/fail2ban/jail.local "$OTA_BACKUP_DIR/fail2ban_jail.local"
+else
+  touch "$OTA_BACKUP_DIR/absent_fail2ban_jail_local"
+fi
 echo "Snapshot: v$CURRENT_VER (Build $CURRENT_BUILD) taken at $(date -Iseconds)" > "$OTA_BACKUP_DIR/meta.txt"
 echo -e "${GREEN}[✓] Pre-update OTA snapshot saved to $OTA_BACKUP_DIR${RESET}"
 
@@ -523,6 +544,40 @@ if [ -d /var/lib/AccountsService/icons ]; then
     fi
   done
 fi
+# Tailscale (optional bridge binary): install disabled if absent, preserve existing state if present
+if ! command -v tailscale >/dev/null 2>&1; then
+  echo -e "${CYAN}[*] Installing Tailscale (disabled by default, no auto-join)...${RESET}"
+  mkdir -p --mode=0755 /usr/share/keyrings /etc/apt/sources.list.d /usr/sbin
+  if curl -fsSL --connect-timeout 15 "https://pkgs.tailscale.com/stable/debian/bookworm.noarmor.gpg" -o /usr/share/keyrings/tailscale-archive-keyring.gpg 2>/dev/null && \
+     curl -fsSL --connect-timeout 15 "https://pkgs.tailscale.com/stable/debian/bookworm.tailscale-keyring.list" -o /etc/apt/sources.list.d/tailscale.list 2>/dev/null; then
+    _ts_policy_created=0
+    if [ ! -e /usr/sbin/policy-rc.d ]; then
+      printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d
+      chmod +x /usr/sbin/policy-rc.d
+      _ts_policy_created=1
+    fi
+    DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::http::Timeout=15 update -qq >/dev/null 2>&1 || true
+    DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::http::Timeout=15 install -y --no-install-recommends tailscale >/dev/null 2>&1 || true
+    if [ "$_ts_policy_created" -eq 1 ]; then
+      rm -f /usr/sbin/policy-rc.d
+    fi
+    systemctl disable tailscaled >/dev/null 2>&1 || true
+    systemctl stop tailscaled >/dev/null 2>&1 || true
+  fi
+fi
+mkdir -p /var/lib/tailscale
+chown root:root /var/lib/tailscale
+chmod 0700 /var/lib/tailscale
+# Ensure fail2ban sshd jail uses systemd journal backend when jail.local does not exist yet
+if [ -d /etc/fail2ban ] && [ ! -f /etc/fail2ban/jail.local ]; then
+  cat << 'F2B_EOF' > /etc/fail2ban/jail.local
+[sshd]
+enabled = true
+backend = systemd
+F2B_EOF
+  chmod 0644 /etc/fail2ban/jail.local
+  systemctl enable --now fail2ban >/dev/null 2>&1 || systemctl restart fail2ban >/dev/null 2>&1 || true
+fi
 if [ -d /var/lib/AccountsService/users ]; then
   for user_file in /var/lib/AccountsService/users/*; do
     if [ -f "$user_file" ]; then
@@ -532,6 +587,40 @@ if [ -d /var/lib/AccountsService/users ]; then
       fi
     fi
   done
+fi
+# Tailscale (optional bridge binary): install disabled if absent, preserve existing state if present
+if ! command -v tailscale >/dev/null 2>&1; then
+  echo -e "${CYAN}[*] Installing Tailscale (disabled by default, no auto-join)...${RESET}"
+  mkdir -p --mode=0755 /usr/share/keyrings /etc/apt/sources.list.d /usr/sbin
+  if curl -fsSL --connect-timeout 15 "https://pkgs.tailscale.com/stable/debian/bookworm.noarmor.gpg" -o /usr/share/keyrings/tailscale-archive-keyring.gpg 2>/dev/null && \
+     curl -fsSL --connect-timeout 15 "https://pkgs.tailscale.com/stable/debian/bookworm.tailscale-keyring.list" -o /etc/apt/sources.list.d/tailscale.list 2>/dev/null; then
+    _ts_policy_created=0
+    if [ ! -e /usr/sbin/policy-rc.d ]; then
+      printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d
+      chmod +x /usr/sbin/policy-rc.d
+      _ts_policy_created=1
+    fi
+    DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::http::Timeout=15 update -qq >/dev/null 2>&1 || true
+    DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::http::Timeout=15 install -y --no-install-recommends tailscale >/dev/null 2>&1 || true
+    if [ "$_ts_policy_created" -eq 1 ]; then
+      rm -f /usr/sbin/policy-rc.d
+    fi
+    systemctl disable tailscaled >/dev/null 2>&1 || true
+    systemctl stop tailscaled >/dev/null 2>&1 || true
+  fi
+fi
+mkdir -p /var/lib/tailscale
+chown root:root /var/lib/tailscale
+chmod 0700 /var/lib/tailscale
+# Ensure fail2ban sshd jail uses systemd journal backend when jail.local does not exist yet
+if [ -d /etc/fail2ban ] && [ ! -f /etc/fail2ban/jail.local ]; then
+  cat << 'F2B_EOF' > /etc/fail2ban/jail.local
+[sshd]
+enabled = true
+backend = systemd
+F2B_EOF
+  chmod 0644 /etc/fail2ban/jail.local
+  systemctl enable --now fail2ban >/dev/null 2>&1 || systemctl restart fail2ban >/dev/null 2>&1 || true
 fi
 
 # Override Debian desktop-base symlinks and login backgrounds with Revenant artwork
@@ -3787,6 +3876,40 @@ if [ -x /usr/local/bin/bugalugs-handoff-init ]; then
     fi
   done
 fi
+# Tailscale (optional bridge binary): install disabled if absent, preserve existing state if present
+if ! command -v tailscale >/dev/null 2>&1; then
+  echo -e "${CYAN}[*] Installing Tailscale (disabled by default, no auto-join)...${RESET}"
+  mkdir -p --mode=0755 /usr/share/keyrings /etc/apt/sources.list.d /usr/sbin
+  if curl -fsSL --connect-timeout 15 "https://pkgs.tailscale.com/stable/debian/bookworm.noarmor.gpg" -o /usr/share/keyrings/tailscale-archive-keyring.gpg 2>/dev/null && \
+     curl -fsSL --connect-timeout 15 "https://pkgs.tailscale.com/stable/debian/bookworm.tailscale-keyring.list" -o /etc/apt/sources.list.d/tailscale.list 2>/dev/null; then
+    _ts_policy_created=0
+    if [ ! -e /usr/sbin/policy-rc.d ]; then
+      printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d
+      chmod +x /usr/sbin/policy-rc.d
+      _ts_policy_created=1
+    fi
+    DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::http::Timeout=15 update -qq >/dev/null 2>&1 || true
+    DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::http::Timeout=15 install -y --no-install-recommends tailscale >/dev/null 2>&1 || true
+    if [ "$_ts_policy_created" -eq 1 ]; then
+      rm -f /usr/sbin/policy-rc.d
+    fi
+    systemctl disable tailscaled >/dev/null 2>&1 || true
+    systemctl stop tailscaled >/dev/null 2>&1 || true
+  fi
+fi
+mkdir -p /var/lib/tailscale
+chown root:root /var/lib/tailscale
+chmod 0700 /var/lib/tailscale
+# Ensure fail2ban sshd jail uses systemd journal backend when jail.local does not exist yet
+if [ -d /etc/fail2ban ] && [ ! -f /etc/fail2ban/jail.local ]; then
+  cat << 'F2B_EOF' > /etc/fail2ban/jail.local
+[sshd]
+enabled = true
+backend = systemd
+F2B_EOF
+  chmod 0644 /etc/fail2ban/jail.local
+  systemctl enable --now fail2ban >/dev/null 2>&1 || systemctl restart fail2ban >/dev/null 2>&1 || true
+fi
 
 for ddir in /etc/skel/Desktop /root/Desktop /home/*/Desktop; do
   if [ -d "$ddir" ]; then
@@ -4616,11 +4739,13 @@ fi
 ufw --force reset >/dev/null 2>&1 || true
 ufw default deny incoming >/dev/null 2>&1 || true
 ufw default allow outgoing >/dev/null 2>&1 || true
-ufw allow 22/tcp comment 'SSH' >/dev/null 2>&1 || true
+if systemctl is-enabled ssh >/dev/null 2>&1 || systemctl is-active ssh >/dev/null 2>&1; then
+  ufw limit 22/tcp comment 'SSH' >/dev/null 2>&1 || true
+fi
 ufw --force enable >/dev/null 2>&1 || true
 systemctl enable ufw >/dev/null 2>&1 || true
 systemctl restart ufw >/dev/null 2>&1 || true
-echo -e "${GREEN}[✓] UFW firewall active (default deny incoming, SSH 22/tcp allowed).${RESET}"
+echo -e "${GREEN}[✓] UFW firewall active (default deny incoming, SSH rate-limited when enabled).${RESET}"
 
 # Update GRUB boot menu title to display current release
 if [ -f /boot/grub/grub.cfg ]; then
@@ -4628,6 +4753,20 @@ if [ -f /boot/grub/grub.cfg ]; then
   sed -i -E "s/Revenant OS (V[0-9.]+|[0-9.]+ \(Build [0-9.]+(\s*Beta)?\))/Revenant OS $REMOTE_VER (Build $REMOTE_BUILD)/g" /boot/grub/grub.cfg 2>/dev/null || true
   echo -e "${GREEN}[✓] GRUB bootloader title updated to Revenant OS $REMOTE_VER (Build $REMOTE_BUILD).${RESET}"
 fi
+
+cat << EOF > /etc/os-release
+NAME="Revenant OS"
+VERSION_ID="$REMOTE_VER"
+VERSION="$REMOTE_VER (Build $REMOTE_BUILD)"
+PRETTY_NAME="Revenant OS $REMOTE_VER (Build $REMOTE_BUILD)"
+VERSION_CODENAME=bookworm
+ID=revenant
+ID_LIKE=debian
+HOME_URL="https://sourceforge.net/projects/revenant-os/"
+SUPPORT_URL="https://sourceforge.net/p/revenant-os/wiki/Home/"
+BUG_REPORT_URL="https://github.com/Fixitdaz/revenant-os/issues"
+EOF
+chmod 0644 /etc/os-release
 
 cat << EOF > "$LOCAL_VERSION_FILE"
 {

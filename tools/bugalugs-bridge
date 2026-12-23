@@ -41,11 +41,12 @@ install_tailscale_on_demand() {
   echo "Tailscale is not installed on this Toughbook."
   echo ""
   echo "Before installing, review what this adds:"
-  echo "  - Download size   : ~23 MB to 30 MB"
-  echo "  - Installed size  : ~44 MB to 55 MB on disk"
+  echo "  - Download size   : ~41.2 MB"
+  echo "  - Installed size  : ~79.1 MB on disk"
   echo "  - Dependencies    : pulls iptables (plus standard libc6 and iproute2)"
   echo "  - Apt repository  : adds https://pkgs.tailscale.com/stable/debian/bookworm.list"
   echo "                      and its signing key to /usr/share/keyrings/"
+  echo "  - Service state   : enables tailscaled on boot once you type YES below"
   echo ""
 
   local confirm=""
@@ -83,7 +84,7 @@ cmd_setup() {
 
   echo ""
   echo "What 'tailscale up' will do:"
-  echo "  1. Start the tailscaled daemon if it is not running."
+  echo "  1. Enable and start the tailscaled daemon (including on boot once confirmed)."
   echo "  2. Connect this Toughbook to your private Tailscale tailnet."
   echo "  3. Print a login URL so you can approve this device in your Tailscale account."
   echo "  4. Tailscale Funnel is NOT enabled and no services are exposed to the public internet."
