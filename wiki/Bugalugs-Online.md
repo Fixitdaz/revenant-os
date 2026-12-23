@@ -27,6 +27,7 @@ Use `~/Bugalugs-Outbox` and `~/Bugalugs-Inbox` (or `/bugalugs outbox`) to stage 
 ## Optional Tailscale Reverse Bridge (Off by Default)
 
 If you want your Muse agent to reach approved Toughbook services such as key-only SSH over a private tailnet:
-- Tailscale is not installed in the base ISO and never auto-joins on boot.
-- Run `bugalugs-bridge setup` to inspect download size (~45 MB), confirm installation, and run `tailscale up`.
-- Check or stop it with `bugalugs-bridge status` and `bugalugs-bridge down`. Tailscale Funnel is never enabled.
+- Tailscale is pre-installed in Revenant OS with `tailscaled` **disabled by default** (no auto-join, no Funnel, no exit node, and no subnet routes).
+- Opt in explicitly with `bugalugs-bridge setup` (or `sudo systemctl enable --now tailscaled && sudo tailscale up`).
+- Verify your tailnet IP with `tailscale ip -4` or `bugalugs-bridge status`.
+- Leave cleanly with `bugalugs-bridge down` (or `sudo tailscale down && sudo systemctl disable --now tailscaled`). Tailscale Funnel is never enabled.

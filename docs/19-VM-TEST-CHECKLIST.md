@@ -24,6 +24,7 @@ bash tests/run_all_tests.sh
 | `sha256sum -c OTA-SHA256SUMS` and `packs/checksums.sha256` | | | |
 | `unittest` suites (`test_phase4b`, `test_phase4a`, `test_phase3b`, `test_phase3a`, `test_revenant_bench`) | | | |
 | `check_iso_size_budget` within 3.85 GiB SquashFS limit | | | |
+| `/etc/os-release` sync: `VERSION_ID`, `VERSION`, and `PRETTY_NAME` match `version.json`, keeping `ID=revenant` and `ID_LIKE=debian` | | | |
 | `revenant-sbom` generated `SBOM.md`, `sbom-spdx.json`, `LICENCE-SUMMARY.md` | | | |
 | Wiki & Docs Sync Check: `README.md`, `docs/*`, `wiki/*.md`, and `docs/20-RELEASE-PLAN.md` project text agree | | | |
 
@@ -44,6 +45,9 @@ bash tests/run_all_tests.sh
 | **Local Voice (`Super+M`)** | Triggers local Whisper STT + Piper TTS coordinator without conflict | | |
 | **Bench Mode (`/bench`)** | Prompt changes to `bench>`; bare `cap 102`, `resistor`, `part NE555`, `smdmark A7` work; `Ctrl+C` exits bench mode only | | |
 | **Health & Security (`/hw`, `/security`)** | Displays battery/SMART/network/firewall/ports; SSH is `DISABLED` on fresh install; `ssh enable` sets key-only + UFW limit | | |
+| **Tailscale & `/etc/os-release`** | `tailscale version` works, `tailscaled` disabled by default, `/var/lib/tailscale` is `0700` root-owned; `/etc/os-release` matches `version.json` (`ID=revenant`, `ID_LIKE=debian`) | | |
+| **`fail2ban` & `systemd` units** | `fail2ban` active on fresh install with `/etc/fail2ban/jail.local` (`backend = systemd`), `fail2ban-client status sshd` healthy, `systemctl --failed` shows 0 failed units | | |
+| **UFW SSH rate limit** | When SSH is enabled, `sudo ufw status` shows `LIMIT` on `22/tcp` (v4 and v6), never plain `ALLOW` | | |
 | **Accessibility (`revenant-a11y`)** | Large text, high contrast, OpenDyslexic, Orca, and `off all` restore cleanly | | |
 | **USB Backup & Bug Report** | `revenant-backup usb` writes `SHA256SUMS.txt` + `RESTORE-INSTRUCTIONS.txt`; `revenant-bugreport` strips usernames/IPs/tokens before save | | |
 | **XFCE & i3 Sessions** | Both sessions launch, shortcuts (`Super+B`, `Super+M`) work without duplicate bindings | | |

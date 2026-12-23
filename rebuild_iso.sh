@@ -10,7 +10,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORKSPACE_DIR="/var/tmp/toughbook_rebuild_1_2"
 PATCH_ROOT="/var/tmp/patch_root_1_2"
 ISO_SOURCE="$SCRIPT_DIR/revenant_os_toughbook_v15_5.iso"
-ISO_TARGET="$SCRIPT_DIR/revenant_os_1.2_build22.0.iso"
+ISO_TARGET="$SCRIPT_DIR/revenant_os_1.2_build22.1.iso"
 ISO_ALIAS="$SCRIPT_DIR/revenant_os_latest.iso"
 CACHE_DIR="/var/tmp/revenant_cache"
 
@@ -3863,7 +3863,7 @@ zenity --question --title="Confirm Installation" \
   --ok-label="Yes, Erase & Install" --cancel-label="Cancel" || exit 0
 
 LOG="/tmp/revenant_install.log"
-echo "=== Revenant OS 1.2 (Build 22.0) Installation Started ===" > "$LOG"
+echo "=== Revenant OS 1.2 (Build 22.1) Installation Started ===" > "$LOG"
 date >> "$LOG"
 
 (
@@ -4210,7 +4210,23 @@ chroot /mnt/target ufw default allow outgoing >> "$LOG" 2>&1 || true
 chroot /mnt/target ufw delete allow 22/tcp >> "$LOG" 2>&1 || true
 chroot /mnt/target ufw --force enable >> "$LOG" 2>&1 || true
 chroot /mnt/target systemctl enable ufw >> "$LOG" 2>&1 || true
+chroot /mnt/target mkdir -p /etc/fail2ban >> "$LOG" 2>&1 || true
+if [ -d /mnt/target/etc/fail2ban ] && [ ! -f /mnt/target/etc/fail2ban/jail.local ]; then
+  cat << 'F2B_EOF' > /mnt/target/etc/fail2ban/jail.local
+[sshd]
+enabled = true
+backend = systemd
+F2B_EOF
+  chmod 0644 /mnt/target/etc/fail2ban/jail.local
+fi
+chroot /mnt/target systemctl enable fail2ban >> "$LOG" 2>&1 || true
 chroot /mnt/target systemctl disable ssh ssh.socket >> "$LOG" 2>&1 || true
+if [ ! -f /mnt/target/var/lib/tailscale/tailscaled.state ]; then
+  chroot /mnt/target systemctl disable tailscaled >> "$LOG" 2>&1 || true
+fi
+mkdir -p /mnt/target/var/lib/tailscale
+chown root:root /mnt/target/var/lib/tailscale
+chmod 0700 /mnt/target/var/lib/tailscale
 
 echo "90"; echo "# Installing GRUB bootloader..."
 grub-install --target=i386-pc --boot-directory=/mnt/target/boot --recheck "$DRIVE" >> "$LOG" 2>&1 || true
@@ -4237,7 +4253,7 @@ insmod ext2
 set root='hd0,msdos1'
 search --no-floppy --fs-uuid --set=root $UUID
 
-menuentry "Revenant OS 1.2 (Build 22.0) - Agentic Linux" --class debian --class gnu-linux --class gnu --class os {
+menuentry "Revenant OS 1.2 (Build 22.1) - Agentic Linux" --class debian --class gnu-linux --class gnu --class os {
     insmod gzio
     insmod part_msdos
     insmod ext2
@@ -4246,7 +4262,7 @@ menuentry "Revenant OS 1.2 (Build 22.0) - Agentic Linux" --class debian --class 
     initrd /boot/$INITRD
 }
 
-menuentry "Revenant OS 1.2 (Build 22.0) (Recovery Mode)" --class debian --class gnu-linux --class gnu --class os {
+menuentry "Revenant OS 1.2 (Build 22.1) (Recovery Mode)" --class debian --class gnu-linux --class gnu --class os {
     insmod gzio
     insmod part_msdos
     insmod ext2
@@ -4270,11 +4286,11 @@ umount -l /mnt/target/dev 2>/dev/null || true
 umount -l /mnt/target 2>/dev/null || true
 
 echo "100"; echo "# Installation Complete!"
-) | zenity --progress --title="Installing Revenant OS 1.2 (Build 22.0)" --text="Starting installation..." --percentage=0 --auto-close
+) | zenity --progress --title="Installing Revenant OS 1.2 (Build 22.1)" --text="Starting installation..." --percentage=0 --auto-close
 
 if [ -f "$LOG" ] && grep -iq "Installing for i386-pc platform" "$LOG"; then
   zenity --info --title="Success" \
-    --text="<b>Revenant OS 1.2 (Build 22.0) has been successfully installed to $DRIVE!</b>\n\nYou can now reboot and remove the USB drive."
+    --text="<b>Revenant OS 1.2 (Build 22.1) has been successfully installed to $DRIVE!</b>\n\nYou can now reboot and remove the USB drive."
 else
   zenity --error --title="Error" \
     --text="An error occurred during installation. Check /tmp/revenant_install.log or the target drive."
@@ -4282,9 +4298,29 @@ fi
 INSTALLER_FIX_EOF
 chmod +x "$PATCH_ROOT/usr/local/bin/Install_Revenant_OS.sh"
 
-echo "[*] Updating version manifest and updater tool..."
+echo "[*] Updating version manifest, os-release, and updater tool..."
 mkdir -p "$PATCH_ROOT/etc/revenant" "$PATCH_ROOT/usr/local/bin"
 cp "$SCRIPT_DIR/version.json" "$PATCH_ROOT/etc/revenant/version.json"
+python3 - "$SCRIPT_DIR/version.json" "$PATCH_ROOT/etc/os-release" << 'OSREL_EOF'
+import json, pathlib, sys
+ver_data = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+ver = ver_data.get("version", "1.2.0")
+bld = ver_data.get("build", "22.1")
+content = (
+    'NAME="Revenant OS"\n'
+    f'VERSION_ID="{ver}"\n'
+    f'VERSION="{ver} (Build {bld})"\n'
+    f'PRETTY_NAME="Revenant OS {ver} (Build {bld})"\n'
+    'VERSION_CODENAME=bookworm\n'
+    'ID=revenant\n'
+    'ID_LIKE=debian\n'
+    'HOME_URL="https://sourceforge.net/projects/revenant-os/"\n'
+    'SUPPORT_URL="https://sourceforge.net/p/revenant-os/wiki/Home/"\n'
+    'BUG_REPORT_URL="https://github.com/Fixitdaz/revenant-os/issues"\n'
+)
+pathlib.Path(sys.argv[2]).write_text(content, encoding="utf-8")
+OSREL_EOF
+chmod 0644 "$PATCH_ROOT/etc/os-release"
 cp "$SCRIPT_DIR/tools/revenant-update" "$PATCH_ROOT/usr/local/bin/revenant-update"
 chmod +x "$PATCH_ROOT/usr/local/bin/revenant-update"
 
@@ -4324,11 +4360,26 @@ mount --bind /proc "$PATCH_ROOT/proc" 2>/dev/null || true
 mount --bind /sys "$PATCH_ROOT/sys" 2>/dev/null || true
 mount --bind /dev "$PATCH_ROOT/dev" 2>/dev/null || true
 cp /etc/resolv.conf "$PATCH_ROOT/etc/resolv.conf" 2>/dev/null || true
-mkdir -p "$PATCH_ROOT/usr/sbin"
+mkdir -p "$PATCH_ROOT/usr/sbin" "$PATCH_ROOT/usr/share/keyrings" "$PATCH_ROOT/etc/apt/sources.list.d"
 printf '#!/bin/sh\nexit 101\n' > "$PATCH_ROOT/usr/sbin/policy-rc.d"
 chmod +x "$PATCH_ROOT/usr/sbin/policy-rc.d"
-DEBIAN_FRONTEND=noninteractive timeout 180 chroot "$PATCH_ROOT" bash -c "apt-get -o Acquire::http::Timeout=15 update -qq && apt-get -o Acquire::http::Timeout=15 install -y --no-install-recommends libhamlib-utils rtl-sdr direwolf gpsd gpsd-clients chrony && apt-get clean && rm -rf /var/lib/apt/lists/*" </dev/null >/dev/null 2>&1 || true
+curl -fsSL --connect-timeout 15 "https://pkgs.tailscale.com/stable/debian/bookworm.noarmor.gpg" -o "$PATCH_ROOT/usr/share/keyrings/tailscale-archive-keyring.gpg" 2>/dev/null || true
+curl -fsSL --connect-timeout 15 "https://pkgs.tailscale.com/stable/debian/bookworm.tailscale-keyring.list" -o "$PATCH_ROOT/etc/apt/sources.list.d/tailscale.list" 2>/dev/null || true
+DEBIAN_FRONTEND=noninteractive timeout 180 chroot "$PATCH_ROOT" bash -c "apt-get -o Acquire::http::Timeout=15 update -qq && apt-get -o Acquire::http::Timeout=15 install -y --no-install-recommends libhamlib-utils rtl-sdr direwolf gpsd gpsd-clients chrony tailscale && apt-get clean && rm -rf /var/lib/apt/lists/*" </dev/null >/dev/null 2>&1 || true
 rm -f "$PATCH_ROOT/usr/sbin/policy-rc.d"
+chroot "$PATCH_ROOT" systemctl disable tailscaled 2>/dev/null || true
+mkdir -p "$PATCH_ROOT/var/lib/tailscale"
+chown root:root "$PATCH_ROOT/var/lib/tailscale"
+chmod 0700 "$PATCH_ROOT/var/lib/tailscale"
+rm -f "$PATCH_ROOT/var/lib/tailscale/tailscaled.state" 2>/dev/null || true
+if [ -d "$PATCH_ROOT/etc/fail2ban" ] && [ ! -f "$PATCH_ROOT/etc/fail2ban/jail.local" ]; then
+  cat << 'F2B_EOF' > "$PATCH_ROOT/etc/fail2ban/jail.local"
+[sshd]
+enabled = true
+backend = systemd
+F2B_EOF
+  chmod 0644 "$PATCH_ROOT/etc/fail2ban/jail.local"
+fi
 umount -l "$PATCH_ROOT/dev" 2>/dev/null || true
 umount -l "$PATCH_ROOT/sys" 2>/dev/null || true
 umount -l "$PATCH_ROOT/proc" 2>/dev/null || true
@@ -4370,12 +4421,12 @@ if background_image /boot/grub/splash.png; then
   set color_highlight=cyan/black
 fi
 
-menuentry "Revenant OS 1.2 (Build 22.0) - Unified Field Agent (Offline Voice + Local AI + OpenViking Memory)" {
+menuentry "Revenant OS 1.2 (Build 22.1) - Unified Field Agent (Offline Voice + Local AI + OpenViking Memory)" {
     linux /live/vmlinuz boot=live components username=user hostname=revenant quiet splash
     initrd /live/initrd.img
 }
 
-menuentry "Revenant OS 1.2 (Build 22.0) (Safe Graphics / Failsafe)" {
+menuentry "Revenant OS 1.2 (Build 22.1) (Safe Graphics / Failsafe)" {
     linux /live/vmlinuz boot=live components username=user hostname=revenant nomodeset
     initrd /live/initrd.img
 }
@@ -4411,9 +4462,9 @@ if [ -x "$SCRIPT_DIR/tools/revenant-build-record" ]; then
   python3 "$SCRIPT_DIR/tools/revenant-build-record" --repo "$SCRIPT_DIR" --out-dir "$SCRIPT_DIR/docs/build-records" --models-dir "$PATCH_ROOT/opt/models" --dpkg-status "$PATCH_ROOT/var/lib/dpkg/status" --squashfs-bytes "$SQFS_BYTES" 2>/dev/null || true
 fi
 
-echo "[*] Building 1.2 Build 22.0 ISO with hybrid bootloader..."
-TMP_ISO="/var/tmp/revenant_os_1.2_build22.0.iso"
-grub-mkrescue -o "$TMP_ISO" "$WORKSPACE_DIR/image" --product-name="Revenant OS" --product-version="1.2 (Build 22.0)"
+echo "[*] Building 1.2 Build 22.1 ISO with hybrid bootloader..."
+TMP_ISO="/var/tmp/revenant_os_1.2_build22.1.iso"
+grub-mkrescue -o "$TMP_ISO" "$WORKSPACE_DIR/image" --product-name="Revenant OS" --product-version="1.2 (Build 22.1)"
 cp -f "$TMP_ISO" "$ISO_TARGET"
 cp -f "$TMP_ISO" "$ISO_ALIAS"
 rm -f "$TMP_ISO"
@@ -4421,6 +4472,6 @@ rm -f "$TMP_ISO"
 echo "[*] Cleaning up workspace..."
 rm -rf "$WORKSPACE_DIR" "$PATCH_ROOT"
 
-echo "[*] Build Complete! Revenant OS 1.2 (Build 22.0) ISO ready at: $ISO_TARGET"
+echo "[*] Build Complete! Revenant OS 1.2 (Build 22.1) ISO ready at: $ISO_TARGET"
 ls -lh "$ISO_TARGET" "$ISO_ALIAS"
 

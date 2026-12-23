@@ -60,6 +60,31 @@ def get_state_path():
     return os.path.join(cfg_home, "revenant", "first-run.json")
 
 
+def detect_system_timezone():
+    """Return current system timezone (e.g. from timedatectl or /etc/timezone), fallback UTC."""
+    try:
+        res = subprocess.run(
+            ["timedatectl", "show", "-p", "Timezone", "--value"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+        tz = (res.stdout or "").strip()
+        if res.returncode == 0 and tz:
+            return tz
+    except Exception:
+        pass
+    try:
+        if os.path.isfile("/etc/timezone"):
+            with open("/etc/timezone", "r", encoding="utf-8") as f:
+                tz = f.read().strip()
+            if tz:
+                return tz
+    except Exception:
+        pass
+    return "UTC"
+
+
 def default_state():
     """Return initial wizard state dictionary."""
     return {
@@ -70,7 +95,7 @@ def default_state():
         "language": "en_GB.UTF-8",
         "keyboard": "gb",
         "units": "metric",
-        "timezone": "UTC",
+        "timezone": detect_system_timezone(),
         "voice_enabled": False,
         "piper_voice": "en_US-lessac-medium.onnx",
         "model_choice": "1.5b",
@@ -157,6 +182,44 @@ def list_piper_voices():
     return models or ["en_US-lessac-medium.onnx"]
 
 
+def list_timezones():
+    """Return available IANA timezones from timedatectl, zoneinfo, or a global fallback."""
+    try:
+        res = subprocess.run(["timedatectl", "list-timezones"], capture_output=True, text=True, timeout=5)
+        if res.returncode == 0 and res.stdout.strip():
+            zones = [line.strip() for line in res.stdout.splitlines() if line.strip()]
+            if "UTC" not in zones:
+                zones.insert(0, "UTC")
+            return zones
+    except Exception:
+        pass
+    try:
+        tab = "/usr/share/zoneinfo/zone1970.tab"
+        if os.path.isfile(tab):
+            zones = {"UTC"}
+            with open(tab, "r", encoding="utf-8", errors="ignore") as f:
+                for line in f:
+                    if not line.startswith("#") and "\t" in line:
+                        parts = line.strip().split("\t")
+                        if len(parts) >= 3:
+                            zones.add(parts[2])
+            return sorted(zones)
+    except Exception:
+        pass
+    return [
+        "UTC",
+        "Europe/London",
+        "Europe/Berlin",
+        "Europe/Paris",
+        "America/New_York",
+        "America/Chicago",
+        "America/Denver",
+        "America/Los_Angeles",
+        "Asia/Tokyo",
+        "Australia/Sydney",
+    ]
+
+
 def get_pack_sizes():
     """Read download/installed sizes from pack manifests if available."""
     packs_dir = os.environ.get("REVENANT_PACKS_DIR")
@@ -212,6 +275,13 @@ def apply_choices(state):
     handoff_bin = "/usr/local/bin/bugalugs-handoff-init" if os.path.exists("/usr/local/bin/bugalugs-handoff-init") else shutil.which("bugalugs-handoff-init")
     if handoff_bin:
         subprocess.run([handoff_bin, os.path.expanduser("~")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    tz = (state.get("timezone") or "").strip()
+    if tz and tz != detect_system_timezone() and shutil.which("timedatectl"):
+        cmd = ["timedatectl", "set-timezone", tz]
+        if os.geteuid() != 0 and shutil.which("sudo"):
+            cmd = ["sudo", "-n"] + cmd
+        subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def run_terminal_wizard(state, start_step=0):
@@ -271,7 +341,33 @@ def run_terminal_wizard(state, start_step=0):
             state["keyboard"] = ask(f"Keyboard layout [{state['keyboard']}]: ", state["keyboard"])
             units = ask(f"Units (metric/imperial) [{state['units']}]: ", state["units"]).lower()
             state["units"] = units if units in ("metric", "imperial") else "metric"
-            state["timezone"] = ask(f"Time zone [{state['timezone']}]: ", state["timezone"])
+            all_tz = list_timezones()
+            common_tz = [
+                z for z in (
+                    "UTC", "Europe/London", "Europe/Berlin", "America/New_York",
+                    "America/Chicago", "America/Los_Angeles", "Asia/Tokyo", "Australia/Sydney"
+                ) if z in all_tz
+            ] or all_tz[:8]
+            print("  Common time zones (or type Region/City or a city name to search):")
+            for idx, tz_opt in enumerate(common_tz, 1):
+                print(f"    {idx}. {tz_opt}")
+            tz_in = ask(f"Time zone [{state['timezone']}]: ", state["timezone"])
+            if tz_in.isdigit() and 1 <= int(tz_in) <= len(common_tz):
+                state["timezone"] = common_tz[int(tz_in) - 1]
+            elif tz_in in all_tz:
+                state["timezone"] = tz_in
+            else:
+                matches = [z for z in all_tz if tz_in.lower() in z.lower()]
+                if len(matches) == 1:
+                    state["timezone"] = matches[0]
+                elif matches:
+                    print("  Matching time zones:")
+                    for idx, m_tz in enumerate(matches[:10], 1):
+                        print(f"    {idx}. {m_tz}")
+                    pick = ask(f"Pick 1-{min(10, len(matches))} or Enter to keep [{matches[0]}]: ", "1")
+                    state["timezone"] = matches[int(pick) - 1] if (pick.isdigit() and 1 <= int(pick) <= min(10, len(matches))) else matches[0]
+                else:
+                    state["timezone"] = tz_in
 
         elif step == 2:
             print("\n[Step 3/9] Offline Voice (Whisper STT + Piper TTS):")
@@ -414,8 +510,20 @@ def run_gtk_wizard(state, start_step=0):
     c_units.append("metric", "Metric (km, C, litres)")
     c_units.append("imperial", "Imperial (mi, F, gallons)")
     c_units.set_active_id(state["units"] if state["units"] in ("metric", "imperial") else "metric")
-    e_tz = Gtk.Entry(text=state["timezone"])
-    for row, (lbl, widget) in enumerate([("Language:", e_lang), ("Keyboard:", e_kb), ("Units:", c_units), ("Time zone:", e_tz)]):
+    c_tz = Gtk.ComboBoxText.new_with_entry()
+    tz_list = list_timezones()
+    tz_store = Gtk.ListStore(str)
+    for tz_opt in tz_list:
+        c_tz.append_text(tz_opt)
+        tz_store.append([tz_opt])
+    tz_entry = c_tz.get_child()
+    tz_entry.set_text(state["timezone"])
+    tz_comp = Gtk.EntryCompletion()
+    tz_comp.set_model(tz_store)
+    tz_comp.set_text_column(0)
+    tz_comp.set_match_func(lambda comp, key, it, _d=None: key.lower() in (comp.get_model()[it][0] or "").lower(), None)
+    tz_entry.set_completion(tz_comp)
+    for row, (lbl, widget) in enumerate([("Language:", e_lang), ("Keyboard:", e_kb), ("Units:", c_units), ("Time zone:", c_tz)]):
         l = Gtk.Label(label=lbl, xalign=0.0)
         p1.attach(l, 0, row, 1, 1)
         p1.attach(widget, 1, row, 1, 1)
@@ -575,7 +683,7 @@ def run_gtk_wizard(state, start_step=0):
         state["language"] = e_lang.get_text().strip() or "en_GB.UTF-8"
         state["keyboard"] = e_kb.get_text().strip() or "gb"
         state["units"] = c_units.get_active_id() or "metric"
-        state["timezone"] = e_tz.get_text().strip() or "UTC"
+        state["timezone"] = (c_tz.get_active_text() or "").strip() or detect_system_timezone()
         state["voice_enabled"] = cb_voice.get_active()
         state["piper_voice"] = c_piper.get_active_text() or "en_US-lessac-medium.onnx"
         state["model_choice"] = "3b" if (rec["allow_3b"] and rb_3b.get_active()) else "1.5b"

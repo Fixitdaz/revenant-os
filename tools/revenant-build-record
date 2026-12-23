@@ -114,7 +114,7 @@ def generate_build_record(
     (out_dir / "build-record.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
 
     md: List[str] = [
-        f"# Revenant OS Build Record ({ver_data.get('version', '1.1.0')} Build {ver_data.get('build', '21.2')})",
+        f"# Revenant OS Build Record ({ver_data.get('version', '1.2.0')} Build {ver_data.get('build', '22.0')})",
         "",
         f"- **Generated (UTC)**: `{now_iso}`",
         f"- **Git Commit**: `{git_commit}` (`branch: {git_branch}`, `dirty: {git_dirty}`)",

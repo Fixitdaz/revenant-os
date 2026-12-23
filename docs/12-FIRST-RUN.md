@@ -22,7 +22,7 @@ The first-run setup wizard runs automatically once when you log in to XFCE or i3
 ## What the Wizard Configures
 
 1. **Roles**: Select one or more roles (General, Ham Radio, Mechanic, Electronics, Sysadmin, Field, Security, Accessibility, Rescue). The wizard displays live download and disk sizes for every available optional pack.
-2. **Locale and Units**: Set language, keyboard layout, metric or imperial units, and time zone.
+2. **Locale and Units**: Set language, keyboard layout, metric or imperial units, and time zone (defaults to your current system timezone or `UTC`, and applies `timedatectl set-timezone <Region/City>` when finished).
 3. **Offline Voice**: Enable or disable Piper neural talkback and pick from installed Piper ONNX voices in `/opt/piper/models/`.
 4. **Local AI Model (RAM-Aware)**:
    - Under **6 GB RAM**: Recommends and keeps `Qwen2.5-Coder-1.5B` (~1.6 GB RAM) so your Toughbook stays responsive without heavy swapping.

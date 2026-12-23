@@ -1,4 +1,4 @@
-# REVENANT OS (v1.2.0 Build 22.0)
+# REVENANT OS (v1.2.0 Build 22.1)
 
 <div align="center">
 
@@ -14,7 +14,7 @@
 > **Sovereign, Local-First Agentic AI Linux Operating System for Panasonic Toughbooks & Field Laptops**
 
 [![SourceForge Rising Star](https://img.shields.io/badge/SourceForge-Rising_Star_Award_Winner-gold?style=for-the-badge&logo=sourceforge)](https://sourceforge.net/projects/revenant-os/)
-[![Build Status](https://img.shields.io/badge/build-1.2_Build_22.0_Stable-00f0ff?style=for-the-badge&logo=linux)](https://github.com/Fixitdaz/revenant-os/releases)
+[![Build Status](https://img.shields.io/badge/build-1.2_Build_22.1_Stable-00f0ff?style=for-the-badge&logo=linux)](https://github.com/Fixitdaz/revenant-os/releases)
 [![Download ISO](https://img.shields.io/badge/SourceForge-Download_Full_ISO_(3.46_GiB)-orange?style=for-the-badge&logo=sourceforge)](https://sourceforge.net/projects/revenant-os/files/latest/download)
 [![Target](https://img.shields.io/badge/Hardware-Panasonic_Toughbook_CF--52-ff007f?style=for-the-badge)](https://github.com/Fixitdaz/revenant-os)
 [![Base](https://img.shields.io/badge/Kernel-Linux_6.1_Debian_Bookworm-purple?style=for-the-badge&logo=debian)](https://github.com/Fixitdaz/revenant-os)
@@ -24,9 +24,9 @@
 
 ---
 
-## Download & Verification Notice (v1.2.0 Build 22.0)
+## Download & Verification Notice (v1.2.0 Build 22.1)
 
-Build `21.2` is skipped. **v1.2.0 (Build 22.0)** is the current stable release. Download the full single-file ISO from [SourceForge Files](https://sourceforge.net/projects/revenant-os/files/latest/download) or the split ISO volumes (`.001` + `.002`) from [GitHub Releases](https://github.com/Fixitdaz/revenant-os/releases/tag/v1.2.0-build22.0).
+Build `21.2` is skipped. **v1.2.0 (Build 22.1)** is the current stable release. Download the full single-file ISO from [SourceForge Files](https://sourceforge.net/projects/revenant-os/files/latest/download) or the split ISO volumes (`.001` + `.002`) from [GitHub Releases](https://github.com/Fixitdaz/revenant-os/releases/tag/v1.2.0-build22.1).
 
 Verify your ISO before flashing a USB drive:
 
@@ -42,10 +42,10 @@ minisign -Vm SHA256SUMS.txt -P RWT3xUijARr0+hTnVZLHmZtvEYyZgBtM2Wo0Z+/slml4Iqs4F
 
 ---
 
-## What Is New in v1.2.0 (Build 22.0)
+## What Is New in v1.2.0 (Build 22.1)
 
 > [!IMPORTANT]
-> Upgrade existing installs to v1.2.0 (Build 22.0) with `sudo revenant-update`.
+> Upgrade existing installs to v1.2.0 (Build 22.1) with `sudo revenant-update`.
 
 ### New Commands in Plain View
 
@@ -108,6 +108,6 @@ minisign -Vm SHA256SUMS.txt -P RWT3xUijARr0+hTnVZLHmZtvEYyZgBtM2Wo0Z+/slml4Iqs4F
 
 ## Channels & Licence
 
-- **Stable (`sudo revenant-update --stable`)**: Tracks verified public releases (`main` branch, v1.2.0 Build 22.0).
+- **Stable (`sudo revenant-update --stable`)**: Tracks verified public releases (`main` branch, v1.2.0 Build 22.1).
 - **Beta (`sudo revenant-update --beta`)**: Tracks experimental builds on `beta` for testing upcoming changes.
 - **License**: Revenant OS original configs, scripts, tools, and docs are **MIT licensed (`Copyright (c) 2026 fixitdaztv`)**; upstream Linux kernel, Debian packages, firmware, and third-party apps keep their respective licences. See [Privacy](./Privacy.md).

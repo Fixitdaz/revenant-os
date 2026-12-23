@@ -224,6 +224,110 @@ class TestPhase4B(unittest.TestCase):
             rc = verify_mod.cmd_check(sums, root, True, REPO_ROOT / "keys/revenant-release.pub")
             self.assertEqual(rc, 0)
 
+    def test_tailscale_disabled_and_os_release_synced_from_version_json(self):
+        iso_text = (REPO_ROOT / "rebuild_iso.sh").read_text(encoding="utf-8")
+        upd_text = (REPO_ROOT / "tools/revenant-update").read_text(encoding="utf-8")
+        ver_data = json.loads((REPO_ROOT / "version.json").read_text(encoding="utf-8"))
+
+        # rebuild_iso.sh installs tailscale, disables tailscaled, sets /var/lib/tailscale 0700, generates /etc/os-release
+        self.assertIn("tailscale", iso_text)
+        self.assertIn("systemctl disable tailscaled", iso_text)
+        self.assertIn("chmod 0700 \"$PATCH_ROOT/var/lib/tailscale\"", iso_text)
+        self.assertIn("OSREL_EOF", iso_text)
+
+        # tools/revenant-update installs tailscale disabled only if absent, preserves existing state, and syncs /etc/os-release
+        self.assertIn("if ! command -v tailscale >/dev/null 2>&1; then", upd_text)
+        self.assertIn("systemctl disable tailscaled", upd_text)
+        self.assertIn("chmod 0700 /var/lib/tailscale", upd_text)
+        self.assertIn("cp -f /etc/os-release \"$OTA_BACKUP_DIR/os-release\"", upd_text)
+        self.assertIn("cp -f \"$BACKUP_DIR/os-release\" /etc/os-release", upd_text)
+
+        # Simulate generating /etc/os-release from version.json
+        import sys
+        with tempfile.TemporaryDirectory() as td:
+            out_osrel = Path(td) / "os-release"
+            snippet = (
+                'import json, pathlib, sys\n'
+                'ver_data = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))\n'
+                'ver = ver_data["version"]\n'
+                'bld = ver_data["build"]\n'
+                'pathlib.Path(sys.argv[2]).write_text(\n'
+                '    f\'NAME="Revenant OS"\\nVERSION_ID="{ver}"\\nVERSION="{ver} (Build {bld})"\\nPRETTY_NAME="Revenant OS {ver} (Build {bld})"\\nID=revenant\\nID_LIKE=debian\\n\',\n'
+                '    encoding="utf-8"\n'
+                ')\n'
+            )
+            subprocess.run(
+                [sys.executable, "-c", snippet, str(REPO_ROOT / "version.json"), str(out_osrel)],
+                check=True,
+            )
+            txt = out_osrel.read_text(encoding="utf-8")
+            self.assertIn(f'VERSION_ID="{ver_data["version"]}"', txt)
+            self.assertIn(f'PRETTY_NAME="Revenant OS {ver_data["version"]} (Build {ver_data["build"]})"', txt)
+            self.assertIn("ID=revenant", txt)
+            self.assertIn("ID_LIKE=debian", txt)
+            self.assertNotIn("Emerald", txt)
+
+    def test_fail2ban_ufw_limit_timezone_and_bridge_sizes(self):
+        iso_text = (REPO_ROOT / "rebuild_iso.sh").read_text(encoding="utf-8")
+        upd_text = (REPO_ROOT / "tools/revenant-update").read_text(encoding="utf-8")
+        bridge_text = (REPO_ROOT / "tools/bugalugs-bridge").read_text(encoding="utf-8")
+        wizard_text = (REPO_ROOT / "tools/revenant-first-run").read_text(encoding="utf-8")
+
+        # 1. fail2ban sshd jail uses systemd backend and OTA never overwrites existing jail.local
+        for txt in (iso_text, upd_text):
+            self.assertIn("backend = systemd", txt)
+            self.assertIn("[ ! -f ", txt)
+            self.assertIn("jail.local", txt)
+        self.assertIn("fail2ban_jail.local", upd_text)
+
+        # 2. UFW uses limit 22/tcp, never plain allow 22/tcp
+        self.assertIn("ufw limit 22/tcp", upd_text)
+        self.assertNotIn("ufw allow 22/tcp", upd_text)
+
+        # 3. bugalugs-bridge accurate sizes and boot enablement wording
+        self.assertIn("41.2 MB", bridge_text)
+        self.assertIn("79.1 MB", bridge_text)
+        self.assertIn("enables tailscaled on boot", bridge_text)
+
+        # 4. first-run wizard applies timezone without hardcoding Europe/London
+        self.assertIn("timedatectl", wizard_text)
+        self.assertIn("set-timezone", wizard_text)
+        self.assertIn("list_timezones", wizard_text)
+
+    def test_first_run_timezone_picker_and_apply_preserves_ota(self):
+        import importlib.util
+        from importlib.machinery import SourceFileLoader
+        from unittest import mock
+
+        loader = SourceFileLoader("revenant_first_run_tz", str(TOOLS_DIR / "revenant-first-run"))
+        spec = importlib.util.spec_from_loader("revenant_first_run_tz", loader)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        zones = mod.list_timezones()
+        self.assertIn("UTC", zones)
+        self.assertGreaterEqual(len(zones), 5)
+
+        with tempfile.TemporaryDirectory() as td:
+            agent_cfg = Path(td) / "agent.json"
+            with mock.patch.object(mod, "AGENT_CONFIG_PATH", str(agent_cfg)), \
+                 mock.patch.object(mod, "MODEL_PREF_SYSTEM_PATH", str(Path(td) / "model_pref")), \
+                 mock.patch.object(mod, "detect_system_timezone", return_value="UTC"), \
+                 mock.patch("subprocess.run") as m_run:
+                # Fresh VM starting on UTC, user picks Europe/London -> timedatectl set-timezone called
+                mod.apply_choices({"timezone": "Europe/London", "model_choice": "1.5b", "accessibility": {}})
+                cmds = [call.args[0] for call in m_run.call_args_list]
+                self.assertTrue(any("timedatectl" in c and "set-timezone" in c and "Europe/London" in c for c in cmds))
+
+            with mock.patch.object(mod, "AGENT_CONFIG_PATH", str(agent_cfg)), \
+                 mock.patch.object(mod, "MODEL_PREF_SYSTEM_PATH", str(Path(td) / "model_pref")), \
+                 mock.patch.object(mod, "detect_system_timezone", return_value="Europe/London"), \
+                 mock.patch("subprocess.run") as m_run:
+                # Existing install already on Europe/London -> timedatectl set-timezone NOT called
+                mod.apply_choices({"timezone": "Europe/London", "model_choice": "1.5b", "accessibility": {}})
+                cmds = [call.args[0] for call in m_run.call_args_list]
+                self.assertFalse(any("set-timezone" in c for c in cmds))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -135,8 +135,8 @@ def generate_sbom(repo: Path, out_dir: Path, dpkg_status: Optional[Path] = None)
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     ver_file = repo / "version.json"
-    os_ver = "1.1.0"
-    os_build = "21.2"
+    os_ver = "1.2.0"
+    os_build = "22.0"
     if ver_file.is_file():
         vdata = json.loads(ver_file.read_text(encoding="utf-8"))
         os_ver = str(vdata.get("version", os_ver))
